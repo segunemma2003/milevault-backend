@@ -55,8 +55,11 @@ class FakeSB:
 @pytest.fixture
 def sb(monkeypatch, db):
     fake = FakeSB()
-    monkeypatch.setattr(DL, "client", lambda: fake)
-    monkeypatch.setattr(settings, "SHIPBUBBLE_API_KEY", "sb_sandbox_test")
+    fake.modes = []
+    monkeypatch.setattr(DL, "client", lambda live=None, db=None: fake.modes.append(live) or fake)
+    monkeypatch.setattr(settings, "SHIPBUBBLE_API_KEY", "")
+    monkeypatch.setattr(settings, "SHIPBUBBLE_TEST_KEY", "sb_sandbox_test")
+    monkeypatch.setattr(settings, "SHIPBUBBLE_LIVE_KEY", "sb_prod_live")
     s = db.get(PlatformSettings, "default") or PlatformSettings(id="default")
     s.delivery_enabled, s.delivery_fee_percent = True, 2.5
     db.add(s); db.commit()
@@ -201,3 +204,38 @@ def test_admin_can_switch_delivery_off_and_outsiders_are_blocked(db, sb):
     with pytest.raises(HTTPException) as e:
         _quote(db, tx, s, m.id)
     assert e.value.detail["error"] == "DELIVERY_OFF"
+
+
+
+def test_admin_switches_between_test_and_live_keys(db, sb):
+    b, s, tx, m = _funded_deal(db)
+    assert R.delivery_config(s, db)["test_mode"] is True
+    q = _quote(db, tx, s, m.id)
+    assert q["test_mode"] is True and sb.modes[-1] is False                   # booked with the sandbox key
+    db.get(PlatformSettings, "default").delivery_mode = "live"; db.commit()
+    assert R.delivery_config(s, db)["test_mode"] is False
+    q2 = _quote(db, tx, s, m.id)
+    assert q2["test_mode"] is False and sb.modes[-1] is True
+    # an earlier test shipment keeps using the test key even after switching to live
+    deposit(db, s, "NGN", 5000)
+    R.choose_courier(q["id"], R.ChooseBody(service_code="kwik", courier_id="kwik", payer="seller"), s, db)
+    assert sb.modes[-1] is False
+    # webhooks signed with either key are accepted
+    raw = b'{"order_id":"none","status":"pending"}'
+    for k in (b"sb_sandbox_test", b"sb_prod_live"):
+        assert DL.verify_signature(raw, hmac.new(k, raw, hashlib.sha512).hexdigest())
+    assert not DL.verify_signature(raw, hmac.new(b"other", raw, hashlib.sha512).hexdigest())
+
+
+def test_only_a_key_that_exists_can_be_used(db, sb, monkeypatch):
+    monkeypatch.setattr(settings, "SHIPBUBBLE_LIVE_KEY", "")
+    db.get(PlatformSettings, "default").delivery_mode = "live"; db.commit()
+    assert DL.mode(db) == "test"                                              # falls back rather than breaking
+
+
+@pytest.mark.parametrize("eta, speed", [
+    ("Same day delivery", "same_day"), ("Within 3 hours", "same_day"), ("Next day", "next_day"),
+    ("Within 1 day", "next_day"), ("Within 1 working day", "next_day"), ("Within 3 days", "standard"), ("", "standard"),
+])
+def test_speed_labels_follow_the_courier_eta(eta, speed):
+    assert DL._speed({"delivery_eta": eta}) == speed

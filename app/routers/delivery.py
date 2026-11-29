@@ -74,7 +74,7 @@ class ChooseBody(BaseModel):
 
 @router.get("/delivery/config")
 def delivery_config(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return {"enabled": dl.enabled(db), "service_fee_percent": dl.fee_percent(db), "test_mode": not dl.livemode()}
+    return {"enabled": dl.enabled(db), "service_fee_percent": dl.fee_percent(db), "test_mode": dl.mode(db) != "live"}
 
 
 @router.get("/delivery/categories")
@@ -82,7 +82,7 @@ def delivery_categories(current_user: User = Depends(get_current_user), db: Sess
     if not dl.enabled(db):
         return []
     try:
-        return dl.client().categories()
+        return dl.client(dl.mode(db) == "live").categories()
     except dl.DeliveryError as e:
         raise _err(e)
 

@@ -1243,6 +1243,8 @@ def _settings_to_dict(s: PlatformSettings) -> dict:
         "funding_grace_days": 3 if getattr(s, "funding_grace_days", None) is None else s.funding_grace_days,
         "delivery_enabled": True if getattr(s, "delivery_enabled", None) is None else bool(s.delivery_enabled),
         "delivery_fee_percent": 2.5 if getattr(s, "delivery_fee_percent", None) is None else s.delivery_fee_percent,
+        "delivery_mode": getattr(s, "delivery_mode", None) or "test",
+        "delivery_keys": {k: bool(v) for k, v in __import__("app.services.delivery", fromlist=["_keys"])._keys().items()},
         "auto_release_days": getattr(s, "auto_release_days", 5),
         "invite_expiry_days": getattr(s, "invite_expiry_days", 30),
         "stale_activity_warn_days": getattr(s, "stale_activity_warn_days", 90),
@@ -1283,6 +1285,7 @@ def update_platform_settings(
     funding_grace_days: Optional[int] = Body(None),
     delivery_enabled: Optional[bool] = Body(None),
     delivery_fee_percent: Optional[float] = Body(None),
+    delivery_mode: Optional[str] = Body(None),
     auto_release_days: Optional[int] = Body(None),
     invite_expiry_days: Optional[int] = Body(None),
     stale_activity_warn_days: Optional[int] = Body(None),
@@ -1317,6 +1320,8 @@ def update_platform_settings(
                 detail={"error": "FEE_SHARE_MISMATCH", "message": "buyer_fee_share + seller_fee_share must equal 100."},
             )
 
+    if delivery_mode is not None and delivery_mode not in ("test", "live"):
+        raise HTTPException(status_code=422, detail={"error": "INVALID_DELIVERY_MODE", "message": "delivery_mode must be test or live."})
     if delivery_fee_percent is not None and not (0 <= float(delivery_fee_percent) <= 50):
         raise HTTPException(status_code=422, detail={"error": "INVALID_DELIVERY_FEE",
                             "message": "delivery_fee_percent must be between 0 and 50."})
@@ -1366,6 +1371,7 @@ def update_platform_settings(
         "funding_grace_days": funding_grace_days,
         "delivery_enabled": delivery_enabled,
         "delivery_fee_percent": delivery_fee_percent,
+        "delivery_mode": delivery_mode,
         "auto_release_days": auto_release_days,
         "invite_expiry_days": invite_expiry_days,
         "stale_activity_warn_days": stale_activity_warn_days,

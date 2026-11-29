@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, JSON, String
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, JSON, String
 
 from app.database import Base
 
@@ -14,6 +14,7 @@ class Shipment(Base):
     transaction_id = Column(String, ForeignKey("transactions.id", ondelete="CASCADE"), nullable=False, index=True)
     milestone_id = Column(String, ForeignKey("milestones.id", ondelete="SET NULL"), nullable=True)
     direction = Column(String(12), nullable=False, default="to_buyer")   # to_buyer (delivery) | to_seller (return)
+    livemode = Column(Boolean, nullable=False, default=False)             # booked with the live or the test key
     created_by = Column(String, ForeignKey("users.id"), nullable=False)
     payer_role = Column(String(10), nullable=True)                        # buyer | seller
     # quoted → awaiting_payment → booked/pending → confirmed → picked_up → in_transit → completed | cancelled | failed

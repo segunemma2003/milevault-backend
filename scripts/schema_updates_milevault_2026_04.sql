@@ -136,3 +136,5 @@ ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS evidence 
 -- Delivery (Shipbubble): admin switch and service fee (shipments table is created by create_all)
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_enabled BOOLEAN DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_fee_percent DOUBLE PRECISION DEFAULT 2.5;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_mode VARCHAR(10) DEFAULT 'test';
+ALTER TABLE shipments ADD COLUMN IF NOT EXISTS livemode BOOLEAN DEFAULT FALSE;

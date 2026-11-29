@@ -151,6 +151,7 @@ class PlatformSettings(Base):
     funding_grace_days = Column(Integer, default=3, nullable=True)   # extra days after the deadline, with a warning
     delivery_enabled = Column(Boolean, default=True, nullable=True)         # offer Bondrova delivery on deals
     delivery_fee_percent = Column(Float, default=2.5, nullable=True)        # Bondrova service fee on top of the courier price
+    delivery_mode = Column(String(10), default="test", nullable=True)       # test (sandbox key) | live (production key)
     # Buyer inactivity window after delivery before auto-release (3–7)
     auto_release_days = Column(Integer, default=5, nullable=False)
 

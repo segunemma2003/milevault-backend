@@ -269,7 +269,7 @@ def poll_deliveries() -> int:
     """Every 30 min: refresh active courier shipments in case a webhook was missed."""
     from app.database import SessionLocal
     from app.services import delivery
-    if not delivery.settings.SHIPBUBBLE_API_KEY:
+    if not any(delivery._keys().values()):
         return 0
     db = SessionLocal()
     try:

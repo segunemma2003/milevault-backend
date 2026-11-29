@@ -64,13 +64,40 @@ def fee_percent(db: Session) -> float:
     return 2.5 if v is None else max(0.0, min(50.0, float(v)))
 
 
+def _keys() -> dict:
+    """{'live': key, 'test': key} from settings (the legacy single key fills whichever slot its prefix says)."""
+    live, test = settings.SHIPBUBBLE_LIVE_KEY.strip(), settings.SHIPBUBBLE_TEST_KEY.strip()
+    legacy = settings.SHIPBUBBLE_API_KEY.strip()
+    if legacy:
+        if legacy.startswith("sb_prod"):
+            live = live or legacy
+        else:
+            test = test or legacy
+    return {"live": live, "test": test}
+
+
+def mode(db: Session) -> str:
+    """Which key Admin → Settings selected: 'test' or 'live'. Falls back to whichever key exists."""
+    m = (getattr(_ps(db), "delivery_mode", None) or "test").lower()
+    k = _keys()
+    if m == "live" and not k["live"] and k["test"]:
+        return "test"
+    if m == "test" and not k["test"] and k["live"]:
+        return "live"
+    return "live" if m == "live" else "test"
+
+
+def key_for(livemode_: bool) -> str:
+    return _keys()["live" if livemode_ else "test"]
+
+
 def enabled(db: Session) -> bool:
     v = getattr(_ps(db), "delivery_enabled", None)
-    return bool(settings.SHIPBUBBLE_API_KEY) and (True if v is None else bool(v))
+    return bool(key_for(mode(db) == "live")) and (True if v is None else bool(v))
 
 
-def livemode() -> bool:
-    return settings.SHIPBUBBLE_API_KEY.startswith("sb_prod")
+def livemode(db: Optional[Session] = None) -> bool:
+    return mode(db) == "live" if db is not None else bool(_keys()["live"]) and not _keys()["test"]
 
 
 # ─── Shipbubble client ───────────────────────────────────────────────────────
@@ -123,19 +150,24 @@ class Shipbubble:
         return data.get("results", []) if isinstance(data, dict) else []
 
 
-def client() -> Shipbubble:   # patched in tests
-    return Shipbubble()
+def client(livemode_: Optional[bool] = None, db: Optional[Session] = None) -> Shipbubble:   # patched in tests
+    if livemode_ is None:
+        livemode_ = mode(db) == "live" if db is not None else False
+    return Shipbubble(api_key=key_for(livemode_))
 
 
 def verify_signature(raw: bytes, signature: Optional[str], key: Optional[str] = None) -> bool:
     """Shipbubble signs each webhook with HMAC-SHA512 of the body, keyed with the API key (x-ship-signature)."""
-    key = key or settings.SHIPBUBBLE_API_KEY
-    if not key or not signature:
-        return False
-    digest = hmac.new(key.encode(), raw, hashlib.sha512)
-    sig = signature.strip()
     import base64
-    return hmac.compare_digest(sig.lower(), digest.hexdigest()) or hmac.compare_digest(sig, base64.b64encode(digest.digest()).decode())
+    if not signature:
+        return False
+    sig = signature.strip()
+    for k in ([key] if key else [v for v in _keys().values() if v]):   # live or test webhook
+        digest = hmac.new(k.encode(), raw, hashlib.sha512)
+        if hmac.compare_digest(sig.lower(), digest.hexdigest()) or \
+                hmac.compare_digest(sig, base64.b64encode(digest.digest()).decode()):
+            return True
+    return False
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -167,9 +199,19 @@ def _clean_addr(a: dict, label: str) -> dict:
     return a
 
 
-def _is_same_day(c: dict) -> bool:
+def _speed(c: dict) -> str:
+    """same_day | next_day | standard — from the courier's own ETA text."""
+    import re
     eta = f"{c.get('delivery_eta') or ''} {c.get('delivery_eta_time') or ''}".lower()
-    return bool(c.get("on_demand")) or "same day" in eta or "hour" in eta or "today" in eta
+    if c.get("on_demand") or "same day" in eta or "same-day" in eta or "today" in eta or re.search(r"\bhours?\b", eta):
+        return "same_day"
+    if "next day" in eta or "next-day" in eta or "tomorrow" in eta or "24 hour" in eta or re.search(r"\b(within )?1 (working |business )?day\b", eta):
+        return "next_day"
+    return "standard"
+
+
+def _is_same_day(c: dict) -> bool:
+    return _speed(c) == "same_day"
 
 
 def _option(c: dict, pct: float) -> dict:
@@ -179,7 +221,7 @@ def _option(c: dict, pct: float) -> dict:
         "courier_id": str(c.get("courier_id")), "service_code": str(c.get("service_code") or c.get("courier_id")),
         "courier_name": c.get("courier_name"), "courier_image": c.get("courier_image"),
         "pickup_eta": c.get("pickup_eta"), "delivery_eta": c.get("delivery_eta"),
-        "service_type": c.get("service_type"), "same_day": _is_same_day(c),
+        "service_type": c.get("service_type"), "same_day": _is_same_day(c), "speed": _speed(c),
         "tracking_level": c.get("tracking_level"), "insurance_fee": (c.get("insurance") or {}).get("fee"),
         "currency": (c.get("currency") or "NGN").upper(),
         "courier_cost": cost, "service_fee": fee, "total": round(cost + fee, 2),
@@ -237,7 +279,8 @@ def quote(db: Session, tx: Transaction, user: User, *, direction: str, milestone
     if not (date.today() <= pdate <= date.today() + timedelta(days=7)):
         raise DeliveryError(422, "INVALID_DATE", "Pickup can be today or within the next 7 days.")
 
-    sb = client()
+    live = mode(db) == "live"
+    sb = client(live)
     sv, rv = sb.validate_address(s), sb.validate_address(r)
     s.update(address_code=sv.get("address_code"), formatted_address=sv.get("formatted_address"), city=sv.get("city"))
     r.update(address_code=rv.get("address_code"), formatted_address=rv.get("formatted_address"), city=rv.get("city"))
@@ -251,8 +294,9 @@ def quote(db: Session, tx: Transaction, user: User, *, direction: str, milestone
     options = [_option(c, pct) for c in (data.get("couriers") or []) if float(c.get("total") or c.get("rate_card_amount") or 0) > 0]
     if not options:
         raise DeliveryError(404, "NO_COURIERS", "No courier can take this parcel between these addresses. Check the addresses or the size.")
-    options.sort(key=lambda o: (not o["same_day"], o["total"]))
-    sh = Shipment(transaction_id=tx.id, milestone_id=milestone_id, direction=direction, created_by=user.id,
+    rank = {"same_day": 0, "next_day": 1, "standard": 2}
+    options.sort(key=lambda o: (rank.get(o["speed"], 2), o["total"]))
+    sh = Shipment(transaction_id=tx.id, milestone_id=milestone_id, direction=direction, created_by=user.id, livemode=live,
                   status="quoted", sender=s, receiver=r,
                   package={"category_id": category_id, "items": clean_items, "dimension": dimension,
                            "instructions": package.get("instructions")},
@@ -322,7 +366,7 @@ def _refund(db: Session, tx: Transaction, sh: Shipment, why: str) -> None:
 def _book(db: Session, tx: Transaction, sh: Shipment) -> None:
     c = sh.chosen or {}
     try:
-        label = client().create_label(sh.request_token, c["service_code"], c["courier_id"])
+        label = client(bool(sh.livemode)).create_label(sh.request_token, c["service_code"], c["courier_id"])
     except DeliveryError as e:
         _refund(db, tx, sh, "the courier couldn't be booked")
         sh.status = "failed"
@@ -396,7 +440,7 @@ def cancel(db: Session, tx: Transaction, sh: Shipment, user: User) -> Shipment:
     if sh.status not in ("booked", "pending"):
         raise DeliveryError(409, "TOO_LATE", "The courier has already confirmed or collected this parcel, so it can't be cancelled.")
     if sh.provider_order_id:
-        client().cancel(sh.provider_order_id)   # raises if the courier already processed it
+        client(bool(sh.livemode)).cancel(sh.provider_order_id)   # raises if the courier already processed it
     sh.status = "cancelled"
     _event(sh, "cancelled", f"Cancelled by the {_party(tx, user)}")
     _refund(db, tx, sh, "cancelled before pickup")
@@ -501,21 +545,25 @@ def poll_active(db: Session) -> int:
     """Fallback when webhooks are missed: refresh every active shipment."""
     rows = db.query(Shipment).filter(Shipment.status.in_(ACTIVE), Shipment.provider_order_id.isnot(None)).all()
     n = 0
-    for i in range(0, len(rows), 50):
-        try:
-            for data in client().track([r.provider_order_id for r in rows[i:i + 50]]):
-                if apply_update(db, data):
-                    n += 1
-            db.commit()
-        except DeliveryError as e:
-            db.rollback()
-            logger.warning("delivery poll failed: %s", e.message)
+    for live in (False, True):
+        mine = [r for r in rows if bool(r.livemode) == live]
+        if not mine or not key_for(live):
+            continue
+        for i in range(0, len(mine), 50):
+            try:
+                for data in client(live).track([r.provider_order_id for r in mine[i:i + 50]]):
+                    if apply_update(db, data):
+                        n += 1
+                db.commit()
+            except DeliveryError as e:
+                db.rollback()
+                logger.warning("delivery poll failed (%s): %s", "live" if live else "test", e.message)
     return n
 
 
 def to_dict(sh: Shipment, viewer: Optional[User] = None, tx: Optional[Transaction] = None) -> dict:
     return {
-        "id": sh.id, "milestone_id": sh.milestone_id, "direction": sh.direction, "status": sh.status,
+        "id": sh.id, "test_mode": not bool(sh.livemode), "milestone_id": sh.milestone_id, "direction": sh.direction, "status": sh.status,
         "status_label": STATUS_LABEL.get(sh.status, sh.status), "payer_role": sh.payer_role,
         "created_by": sh.created_by, "pickup_date": sh.pickup_date,
         "sender": {k: (sh.sender or {}).get(k) for k in ("name", "phone", "formatted_address", "address", "city")},
