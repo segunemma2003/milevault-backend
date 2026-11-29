@@ -527,6 +527,106 @@ def _receipt_parts(db: Session, tx: Transaction, template: Optional[str], email:
     return body, _TEMPLATE_CSS[template], f"{title} — {tx.title}"
 
 
+# ─── Invoice (seller → buyer: what is due into escrow) ─────────────────────────
+
+INVOICE_CLOSED = ("cancelled", "declined", "expired", "refunded")
+
+
+def invoice_summary(db: Session, tx: Transaction) -> dict:
+    """What the buyer still has to pay INTO ESCROW, milestone by milestone (price + buyer's fee share)."""
+    from app.services.fees import fund_target
+    items = []
+    for m in _milestones(db, tx):
+        target = round(fund_target(m), 2)
+        funded = round(float(m.funded_amount or 0), 2)
+        open_ = m.status not in ("completed", "cancelled")
+        due = round(max(0.0, target - funded), 2) if open_ else 0.0
+        items.append({"title": m.title, "due_date": m.due_date.date().isoformat() if m.due_date else None,
+                      "price": round(float(m.amount or 0), 2), "buyer_fee": round(float(m.buyer_fee or 0), 2),
+                      "paid": funded if open_ or m.status == "completed" else 0.0, "due": due,
+                      "status": "released" if m.status == "completed" else ("paid" if open_ and due == 0 else
+                                                                          ("cancelled" if not open_ else "due"))})
+    return {
+        "deal_id": tx.id, "title": tx.title, "currency": tx.currency, "status": tx.status,
+        "seller": _short(tx.seller), "buyer": _short(tx.buyer),
+        "deal_total": round(float(tx.amount or 0), 2),
+        "total_due": round(sum(i["due"] for i in items), 2),
+        "items": items,
+    }
+
+
+def issue_invoice(db: Session, tx: Transaction) -> tuple[IssuedDocument, dict]:
+    if not tx.seller_id or not tx.buyer_id:
+        raise DocumentError(409, "PARTY_MISSING", "An invoice is available once both parties are on the deal.")
+    if tx.status in INVOICE_CLOSED:
+        raise DocumentError(409, "DEAL_CLOSED", f"This deal is {tx.status}; there is nothing to invoice.")
+    summary = invoice_summary(db, tx)
+    return _issue(db, tx, "invoice", summary), summary
+
+
+def _invoice_parts(db: Session, tx: Transaction, template: Optional[str], email: bool = False,
+                   display_currency: Optional[str] = None) -> tuple[str, str, str]:
+    seller = tx.seller
+    template = template if template in RECEIPT_TEMPLATES else (getattr(seller, "receipt_template", None) or "classic")
+    if template not in RECEIPT_TEMPLATES:
+        template = "classic"
+    doc, sm = issue_invoice(db, tx)
+    cur = tx.currency
+    disp = (display_currency or cur).upper()
+    rate = _rate(db, cur, disp)
+    if rate is None:
+        disp, rate = cur.upper(), 1.0
+
+    def money(amount) -> str:
+        if disp == cur.upper():
+            return _money(cur, amount)
+        return f"{_money(disp, float(amount or 0) * rate)}<div class='muted'>{_money(cur, amount)}</div>"
+
+    logo = getattr(seller, "business_logo_url", None)
+    issuer = getattr(seller, "business_name", None) or _name(seller)
+    logo_html = (f"<img src='{_e(logo)}' alt='' style='max-height:64px;max-width:200px;object-fit:contain'>" if logo else
+                 f"<div style='font-size:20px;font-weight:700'>{_e(issuer)}</div>")
+    label = {"due": "Due", "paid": "Paid into escrow", "released": "Paid (released)", "cancelled": "Cancelled"}
+    rows = "".join(
+        f"<tr><td><strong>{_e(i['title'])}</strong>" + (f"<div class='muted'>Due {_e(i['due_date'])}</div>" if i["due_date"] else "")
+        + f"</td><td>{label[i['status']]}</td><td class='num'>{money(i['price'])}</td>"
+        f"<td class='num'>{money(i['buyer_fee'])}</td><td class='num'>{money(i['due'])}</td></tr>" for i in sm["items"])
+    pay_url = f"{settings.FRONTEND_URL.rstrip('/')}/dashboard/transactions/{tx.id}"
+    due = sm["total_due"]
+    status_html = (f"<div class='notice'>Amount due into escrow: <strong>{money(due)}</strong>. Pay it in the Bondrova app on "
+                   f"this deal — <a href='{_e(pay_url)}'>{_e(pay_url)}</a>. Never pay the seller directly: money paid outside "
+                   f"Bondrova is not protected by escrow.</div>") if due > 0 else \
+                  "<div class='notice' style='background:#dcfce7;color:#166534'>Nothing is due — every open milestone is paid into escrow.</div>"
+    rate_note = (f"<p class='muted'>Amounts are shown in {_e(disp)} at today's Bondrova rate (1 {_e(cur)} = {rate:,.2f} {_e(disp)}). "
+                 f"The deal is priced in {_e(cur)}; the {_e(cur)} figure is the official one.</p>") if disp != cur.upper() else ""
+    body = f"""
+<div class="rc-head" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center">
+  <div>{logo_html}<div class="muted">{_e(issuer)}{(' · ' + _e(seller.email)) if seller and seller.email else ''}</div></div>
+  <div style="text-align:right"><h1>Invoice</h1><div class="muted">No. {_e(doc.code)} · {_date(doc.issued_at)}</div></div>
+</div>
+{status_html}
+<h2>Bill to</h2>
+<p>{_e(_name(tx.buyer))}{('<br><span class="muted">' + _e(tx.buyer.email) + '</span>') if tx.buyer and tx.buyer.email else ''}</p>
+<h2>{_e(tx.title)}</h2>
+<table><tr><th>Milestone</th><th>Status</th><th class="num">Price</th><th class="num">Escrow fee</th><th class="num">Due now</th></tr>{rows}
+<tr class="total"><td><strong>Total due into escrow</strong></td><td></td><td class="num">{money(sm['deal_total'])}</td><td></td><td class="num"><strong>{money(due)}</strong></td></tr></table>
+<p class="muted" style="margin-top:16px">Payment goes into Bondrova escrow, not to the seller. Each milestone is released to the seller only when the buyer approves the delivery; if the deal is cancelled by agreement, money still in escrow is returned to the buyer. Bondrova is an escrow service, not a payment gateway.</p>
+{rate_note}
+{verify_block(doc, with_qr=not email)}
+"""
+    return body, _TEMPLATE_CSS[template], f"Invoice — {tx.title}"
+
+
+def render_invoice(db: Session, tx: Transaction, template: Optional[str], display_currency: Optional[str] = None) -> str:
+    body, css, title = _invoice_parts(db, tx, template, display_currency=display_currency)
+    return _page(title, body, css)
+
+
+def invoice_email_html(db: Session, tx: Transaction, template: Optional[str], display_currency: Optional[str] = None) -> str:
+    body, css, _ = _invoice_parts(db, tx, template, email=True, display_currency=display_currency)
+    return f"<style>{_PAGE_CSS}{css}</style><div class='sheet'>{body}</div>"
+
+
 # ─── Public verification ─────────────────────────────────────────────────────
 
 def verify(db: Session, code: str) -> Optional[dict]:
@@ -538,8 +638,9 @@ def verify(db: Session, code: str) -> Optional[dict]:
     current, latest_code = False, None
     if tx is not None:
         if doc.kind == "receipt":
-            now = receipt_summary(db, tx)
-            current = _hash(now) == doc.content_hash
+            current = _hash(receipt_summary(db, tx)) == doc.content_hash
+        elif doc.kind == "invoice":
+            current = _hash(invoice_summary(db, tx)) == doc.content_hash
         else:
             latest = (db.query(DealContract).filter(DealContract.transaction_id == tx.id)
                       .order_by(DealContract.version.desc()).first())

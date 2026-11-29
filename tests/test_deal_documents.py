@@ -267,3 +267,52 @@ def test_receipt_is_shown_in_the_readers_chosen_currency(db):
     assert "NGN 75,000.00" in seller_view and "USD 50.00" in seller_view and "1 USD = 1,500.00 NGN" in seller_view
     buyer_view = D.receipt_document(tx.id, None, None, b, db).body.decode()    # no preference → deal currency
     assert "NGN" not in buyer_view and "USD 50.00" in buyer_view
+
+
+# ─── Invoices ────────────────────────────────────────────────────────────────
+
+def test_invoice_shows_what_is_due_into_escrow_and_can_be_verified(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    s.business_name = "Seyi Studio"; db.commit()
+    tx, (m1, m2) = deal(db, b, s, 100, [("Design", 40), ("Build", 60)])
+    mm = db.get(Milestone, m1.id); mm.buyer_fee = 2; db.commit()
+    sm = DD.invoice_summary(db, tx)
+    assert sm["total_due"] == 102 and [i["status"] for i in sm["items"]] == ["due", "due"]
+    page = D.invoice_document(tx.id, None, b, db).body.decode()
+    assert "Invoice" in page and "Seyi Studio" in page and "Never pay the seller directly" in page
+    code = D.list_documents(tx.id, s, db)["invoice"]["code"]
+    assert code in page and D.verify_document(code, db)["kind"] == "invoice"
+
+    deposit(db, b, "USD", 42)
+    T.fund_milestone(tx.id, mm.id, FundMilestoneBody(), b, db)
+    after = DD.invoice_summary(db, tx)
+    assert after["total_due"] == 60 and after["items"][0]["status"] == "paid"
+    assert D.verify_document(code, db)["current"] is False                        # old invoice is out of date
+
+
+def test_only_the_seller_sends_the_invoice_to_the_buyer(db, monkeypatch):
+    sent = []
+    import app.services.notification_dispatch as ND
+    monkeypatch.setattr(ND, "_pool", SimpleNamespace(submit=lambda fn, *a: sent.append(fn)))
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 50)
+    with pytest.raises(HTTPException) as e:
+        D.email_invoice(tx.id, D.InvoiceEmailBody(to="buyer"), b, db)
+    assert e.value.status_code == 403
+    out = D.email_invoice(tx.id, D.InvoiceEmailBody(to="buyer"), s, db)
+    assert out["total_due"] == 50 and "Invoice received" in notes(db, b)
+    deposit(db, b, "USD", 50)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    with pytest.raises(HTTPException) as e:
+        D.email_invoice(tx.id, D.InvoiceEmailBody(to="buyer"), s, db)                # nothing due any more
+    assert err(e) == "NOTHING_DUE"
+
+
+def test_no_invoice_for_a_cancelled_deal(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 50)
+    tx.status = "cancelled"; db.commit()
+    with pytest.raises(HTTPException) as e:
+        D.invoice_document(tx.id, None, b, db)
+    assert err(e) == "DEAL_CLOSED"
+    assert D.list_documents(tx.id, b, db)["invoice"] is None

@@ -112,8 +112,14 @@ def list_documents(transaction_id: str, current_user: User = Depends(get_current
     c = dd.current_contract(db, tx)
     contract_code = dd.issue_contract(db, c).code if c else None
     receipt, summary = dd.issue_receipt(db, tx)
+    try:
+        inv_doc, inv = dd.issue_invoice(db, tx)
+        invoice = {"code": inv_doc.code, "total_due": inv["total_due"], "currency": inv["currency"]}
+    except dd.DocumentError:
+        invoice = None   # no seller yet, or the deal is closed
     db.commit()
     return {
+        "invoice": invoice,
         "contract": dd.contract_to_dict(c), "contract_code": contract_code, "contract_signed": bool(tx.contract_signed),
         "receipt": {"code": receipt.code, "issued_at": receipt.issued_at.isoformat() + "Z", **summary},
         "verify_base": dd.verify_url(""),
@@ -152,6 +158,70 @@ def email_receipt(transaction_id: str, body: ReceiptEmailBody = Body(default_fac
     from app.services.notification_dispatch import _pool
     _pool.submit(_send)
     return {"message": f"Receipt sent to {to}."}
+
+
+# ─── Invoice ─────────────────────────────────────────────────────────────────
+
+class InvoiceEmailBody(BaseModel):
+    to: str = "me"                 # "me" | "buyer" (the seller sends the invoice to the buyer)
+    template: Optional[str] = None
+
+
+@router.get("/{transaction_id}/invoice/document", response_class=HTMLResponse, include_in_schema=False)
+def invoice_document(transaction_id: str, template: Optional[str] = Query(None),
+                     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tx = _deal(db, transaction_id, current_user)
+    try:
+        page = dd.render_invoice(db, tx, template, dd.display_currency_for(db, current_user))
+    except dd.DocumentError as e:
+        raise _doc_error(e)
+    db.commit()  # keeps the verification code printed on it
+    return HTMLResponse(page)
+
+
+@router.post("/{transaction_id}/invoice/email", summary="Email the invoice (seller → buyer, or to yourself)")
+def email_invoice(transaction_id: str, body: InvoiceEmailBody = Body(default_factory=InvoiceEmailBody),
+                  current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tx = _deal(db, transaction_id, current_user)
+    if body.to not in ("me", "buyer"):
+        raise HTTPException(status_code=422, detail={"error": "INVALID_RECIPIENT", "message": "Send it to 'me' or the 'buyer'."})
+    if body.to == "buyer" and current_user.id != tx.seller_id:
+        raise HTTPException(status_code=403, detail={"error": "SELLER_ONLY", "message": "Only the seller sends the invoice to the buyer."})
+    recipient = tx.buyer if body.to == "buyer" else current_user
+    if recipient is None or not recipient.email:
+        raise HTTPException(status_code=409, detail="There's no email address to send this to.")
+    try:
+        page = dd.invoice_email_html(db, tx, body.template, dd.display_currency_for(db, recipient))
+        doc, sm = dd.issue_invoice(db, tx)
+    except dd.DocumentError as e:
+        raise _doc_error(e)
+    if body.to == "buyer":
+        if sm["total_due"] <= 0:
+            raise HTTPException(status_code=409, detail={"error": "NOTHING_DUE",
+                                "message": "Nothing is due — every open milestone is already paid into escrow."})
+        create_notification(db, tx.buyer_id, "Invoice received",
+                            f"{current_user.first_name} sent you an invoice for '{tx.title}': "
+                            f"{tx.currency} {sm['total_due']:,.2f} due into escrow. Pay it on the deal page.",
+                            "payment", related_item_id=tx.id, related_item_type="transaction")
+    db.commit()
+    intro = (f"<p>Hi {dd._e(recipient.first_name or 'there')},</p>"
+             + (f"<p>{dd._e(current_user.first_name)} sent you an invoice for <strong>{dd._e(tx.title)}</strong>. "
+                f"Pay it into Bondrova escrow from the deal page — never directly to the seller.</p>" if body.to == "buyer" else
+                f"<p>Your invoice for <strong>{dd._e(tx.title)}</strong> is below.</p>")
+             + f"<p>Check it's genuine at <a href='{dd._e(dd.verify_url(doc.code))}'>{dd._e(dd.verify_url(doc.code))}</a>.</p>")
+    to, subject, html_body = recipient.email, f"Invoice — {tx.title} ({doc.code})", intro + page
+
+    def _send():
+        try:
+            from app.routers.auth import _send_email_direct
+            _send_email_direct(to, subject, html_body)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Invoice email to %s failed: %s", to, exc)
+
+    from app.services.notification_dispatch import _pool
+    _pool.submit(_send)
+    return {"message": f"Invoice sent to {'the buyer' if body.to == 'buyer' else to}.", "code": doc.code,
+            "total_due": sm["total_due"]}
 
 
 # ─── Handover code (OTP) ─────────────────────────────────────────────────────

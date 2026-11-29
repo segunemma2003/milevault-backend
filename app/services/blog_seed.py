@@ -156,6 +156,252 @@ Every deal has a receipt showing what was paid into escrow, released and refunde
 
 Trade with confidence across borders: create a free Bondrova account and set up your first protected international deal.""",
     },
+    {
+        "slug": "escrow-contract-generation-and-e-signature",
+        "title": "Escrow Contracts Generated for Every Deal, Signed Online",
+        "excerpt": "Bondrova writes the escrow agreement from your deal's terms and both parties sign it online. Change the terms and a new version is created to sign again, so there's never doubt about what was agreed.",
+        "content": """Most payment disputes start with "that's not what we agreed". A WhatsApp chat or a phone call is easy to forget, misread or deny. On Bondrova, every deal comes with a written escrow agreement, generated from the deal itself and signed by both parties.
+
+## What goes into the contract
+
+When both parties are on the deal, Bondrova generates the agreement automatically from what you entered:
+
+• The buyer and the seller.
+• What is being delivered: the deal title and description.
+• Every milestone, with its price, due date and what counts as "done".
+• Who pays the escrow fee.
+• How payment works: each milestone is paid into escrow before work on it starts, and released when the buyer approves it.
+• The review period, after which delivered work that is neither approved nor disputed is released automatically.
+• How disputes and cancellations are handled, including the dispute fee.
+
+## Signing it
+
+Each party reads the agreement and signs it by typing their full name exactly as it appears on their verified account. Bondrova records the time of each signature and ties it to the exact terms through a reference code printed on the contract (a fingerprint of the terms). When both have signed, the contract shows "Signed by both parties".
+
+## When the terms change
+
+If anything in the deal changes, such as a milestone's price, title or due date, Bondrova creates a new version of the contract. The old version is marked as superseded, and both parties sign again. Nobody can quietly change the terms after you've signed.
+
+## Check that a contract is genuine
+
+Every contract carries a verification code (BDR-…) and a QR code. Anyone you share it with, such as a bank, lawyer or business partner, can enter the code at bondrova.com/verify to see the version, the deal total and when each party signed, straight from Bondrova's records.
+
+## Download, print or share
+
+Open the contract from the deal page and choose "Download PDF / Print". It's a clean, printable document you can keep with your records.
+
+## Why this matters
+
+• Buyers know exactly what they're paying for at each stage.
+• Sellers know exactly what they must deliver to be paid.
+• If there is a dispute, Bondrova reviews it against the signed terms, not against memory.
+
+Create a deal on Bondrova and your contract is ready as soon as the other party joins.""",
+    },
+    {
+        "slug": "invoices-paid-into-escrow",
+        "title": "Send an Invoice That's Paid into Escrow, Not Your Bank Account",
+        "excerpt": "Sellers can send the buyer a branded invoice for what's due on each milestone. The buyer pays it into Bondrova escrow on the deal, so both sides are protected and nobody pays outside the platform.",
+        "content": """A normal invoice asks the buyer to trust you: pay first, and hope the work arrives. A Bondrova invoice works differently. It tells the buyer exactly what's due on each milestone, and the buyer pays it into escrow, not into the seller's bank account.
+
+## What the invoice shows
+
+• Your business name and logo (add them in Settings → Receipt branding).
+• Who it's billed to.
+• Every milestone on the deal, with its price, the buyer's share of the escrow fee, and what's still due.
+• Which milestones are already paid into escrow or released.
+• The total still due into escrow.
+• A verification code and QR code anyone can check at bondrova.com/verify.
+
+## How to send one
+
+1. Open the deal and go to "Contract, invoice & receipt".
+2. Click "Send to buyer". The buyer gets the invoice by email and a notification in the app.
+3. The buyer pays it on the deal page in Bondrova. The money goes into escrow, and you can see it there before you start the milestone.
+
+You can also view, download or print the invoice, or email a copy to yourself.
+
+## Why the buyer never pays you directly
+
+Every Bondrova invoice says it plainly: pay into Bondrova escrow, never directly to the seller. Money paid outside Bondrova isn't protected, for the buyer or for you. Paid into escrow, the buyer knows they won't lose it if the work isn't delivered, and you know the money is real before you start.
+
+## Always up to date
+
+The invoice is worked out from the deal at the moment you open it. When the buyer pays a milestone, the next invoice shows less due. Older invoices still verify as genuine, but the verification page marks them "out of date" and points to the newer one, so nobody can wave an old invoice around.
+
+## When there's nothing to invoice
+
+If every open milestone is already paid into escrow, the invoice says "Nothing is due" and you can't send it to the buyer. There's no invoice for a cancelled deal.
+
+Set up your business logo in Settings, then send your first escrow invoice from any deal.""",
+    },
+    {
+        "slug": "verifiable-receipts-and-proof-of-payment",
+        "title": "Receipts and Proof of Payment You Can Actually Verify",
+        "excerpt": "Every Bondrova deal has a receipt showing what was paid into escrow, released, refunded and still held, with a verification code and QR code. Fake payment screenshots stop working.",
+        "content": """"I've sent the money, check your account" followed by a doctored screenshot is one of the oldest tricks in online trade. Bondrova receipts are built so that can't work.
+
+## What a Bondrova receipt shows
+
+• The deal, the buyer and the seller.
+• Every milestone and whether it's released.
+• Every payment: paid into escrow, released to the seller, refunded to the buyer.
+• Bondrova's fees.
+• How much is still held in escrow.
+
+If money is still in escrow, the receipt says so in plain words: it has not been paid to the seller yet. A receipt never suggests money was released when it's still being held. Until something has been released or refunded, the document is titled "Escrow statement" rather than "Payment receipt".
+
+## Verify any receipt in seconds
+
+Every receipt carries a code like BDR-2026-XXXXXXXX and a QR code. Scan it, or enter the code at bondrova.com/verify, and you'll see the figures Bondrova has on record for that document. If the figures on the receipt you were shown don't match, it has been altered.
+
+If more money has moved since the receipt was issued, the verification page says the receipt is genuine but out of date, and links to the newer one.
+
+## Branded receipts
+
+Businesses can add their name and logo and choose a receipt style (Classic, Modern or Minimal) in Settings. The receipt shows the buyer's branding, so a company paying a supplier gets receipts that fit its own records.
+
+## Emailed automatically
+
+When a deal completes, or is cancelled and money goes back to the buyer, both parties are emailed the final receipt. You can also open, download, print or email the receipt any time from the deal page, and see amounts in your own currency with the deal's official figure beside them.
+
+## Useful for
+
+• Your accounts and bookkeeping.
+• Showing a business partner, bank or customs agent that a payment really happened.
+• Settling "did you pay or not?" in seconds.
+
+Every deal on Bondrova comes with a receipt. Start a deal and you'll have proof of every payment.""",
+    },
+    {
+        "slug": "handover-codes-for-in-person-deals",
+        "title": "Handover Codes: Release Payment the Moment You Receive the Goods",
+        "excerpt": "Meeting in person to exchange a phone, laptop or car part? The buyer gives the seller a one-time code only after checking the item, and entering it releases the payment instantly.",
+        "content": """Escrow is perfect for online deals, but many trades end face to face: you meet the seller, check the phone, and want to pay right there. Handover codes make that safe.
+
+## How a handover code works
+
+1. The deal is set up and the milestone is fully paid into escrow, as usual.
+2. When you're ready to meet, the buyer opens the milestone in Bondrova and creates a one-time 6-digit handover code.
+3. The buyer checks the item. Only when they're happy do they tell the seller the code.
+4. The seller enters the code in Bondrova. That confirms the handover and releases the milestone's payment to the seller immediately.
+
+No waiting for the buyer to get home and click "approve", and no "I'll send it later".
+
+## Safe for both sides
+
+• The seller can see the money is in escrow before the meeting.
+• The buyer gives the code only after checking the item, and the code is the buyer's consent to release.
+• The code works once, expires after 14 days, and is locked after 5 wrong tries, so it can't be guessed. The buyer can create a new one at any time.
+• Only the seller can enter it, and only on that milestone.
+• A handover can't be used while there's an open dispute on the milestone, or on a cancelled deal.
+
+## Tips
+
+• Never share the code before you've checked the item. Treat it like cash.
+• Check serial numbers, IMEI or VIN against what's written in the deal.
+• Meet somewhere public and well lit.
+
+## Not meeting in person?
+
+You don't need a code. The seller marks the milestone delivered, and the buyer approves it in the app, or it's released automatically after the review period if the buyer doesn't respond.
+
+Handover codes are available on every funded milestone. Start a deal and try it on your next in-person trade.""",
+    },
+    {
+        "slug": "trust-score-know-who-you-are-dealing-with",
+        "title": "The Bondrova Trust Score: Know Who You're Dealing With",
+        "excerpt": "Every buyer and seller has a Trust Score from 300 to 850, like a credit score, built from completed deals, reliability, disputes, reviews and verification. See it before you deal with anyone.",
+        "content": """Before you pay a stranger or start work for one, the most useful thing to know is how they've treated everyone else. That's what the Bondrova Trust Score tells you.
+
+## A credit score for deals
+
+Every buyer and seller on Bondrova has a Trust Score between 300 and 850. It's recalculated whenever something happens on their deals, and it's built from five things:
+
+• Deal history (35%): completed deals and the value traded.
+• Reliability (30%): for sellers, delivering on time with few revisions; for buyers, funding before the deadline and responding to deliveries.
+• Disputes (20%): disputes decided against them pull the score down sharply.
+• Reviews (10%): star ratings from people they've dealt with.
+• Verification (5%): ID, live face check, BVN, email and time on Bondrova.
+
+## What the levels mean
+
+• Excellent (800–850): one of Bondrova's most reliable members, with a long record, great reviews and no disputes lost.
+• Very good (740–799): consistently completes deals on time and gets good reviews.
+• Good (670–739): a solid record of completed deals with few problems.
+• Fair (580–669): has completed some deals, but with a few problems such as late deliveries, revisions or a lost dispute. Check their reviews.
+• Building (below 580): new on Bondrova or few completed deals so far. Not a red flag; there's just less history to go on, so a smaller first milestone is sensible.
+
+## Where you see it
+
+• When you type someone's email to create a deal, you see their score, star rating, completed deals and verification before you send the invitation.
+• Invitations show the inviter's Trust Score, so the person you invite knows who's asking.
+• On every deal page, next to the other party's name.
+• On their public track-record page, if they share it.
+
+## Ratings after every milestone
+
+After each milestone of a multi-milestone deal, and at the end of every deal, both sides rate each other. Every rating feeds the Trust Score, and you're reminded to leave one.
+
+## How to raise your score
+
+• Complete deals, and deliver or pay on time.
+• Respond to deliveries promptly.
+• Resolve issues with the other party before they become disputes.
+• Finish identity verification.
+
+A higher score also unlocks bigger deal limits. Join Bondrova and start building yours.""",
+    },
+    {
+        "slug": "escrow-refund-policy",
+        "title": "Bondrova Refund Policy: What Happens to Money in Escrow",
+        "excerpt": "Exactly when money held in escrow goes back to the buyer: deals not funded in time, cancellations both parties agree to, and disputes. Plus what can't be refunded once a milestone is released.",
+        "content": """While money is in Bondrova escrow, it belongs to the deal, not to the buyer or the seller, until it's released. This policy explains exactly when it goes back to the buyer, and when it doesn't.
+
+## 1. Before the deal is accepted
+
+Nothing has been paid into escrow yet, so there's nothing to refund. Whoever sent the invitation can withdraw it at any time before it's accepted.
+
+## 2. The deal isn't funded by the funding deadline
+
+After a deal is accepted, the buyer has a funding deadline. If no milestone has been fully paid into escrow by then, the deal is cancelled automatically and any part-payment is returned to the buyer.
+
+## 3. Both parties agree to cancel
+
+Once a deal has started, it can only be cancelled if the other party agrees. Either side sends a cancellation request with a reason, and the other accepts or declines. If they accept:
+
+• Every unreleased milestone's escrow goes back to the buyer, including the buyer's share of the escrow fee on those milestones.
+• Milestones already released stay paid to the seller.
+• Any verification-agent fee still held is refunded to the buyer.
+• Only this deal's escrow is touched; money held for the buyer's other deals is not affected.
+
+## 4. A dispute is decided
+
+Either party can raise a dispute before a milestone is released. While the dispute is open, the money stays in escrow. Bondrova reviews both sides' evidence against the signed contract and decides where the escrowed money goes. It can return all or part of it to the buyer, or release it to the seller. A deal under dispute can't be cancelled by agreement; it's settled through the dispute.
+
+The dispute fee (shown before you open a dispute) is paid by whoever raises it and is not refunded.
+
+## 5. After a milestone is released
+
+Released money has been paid to the seller, so it can't be refunded through escrow. That's why the buyer should approve a milestone only after checking the delivery, and raise any problem before approving. Delivered work that's neither approved nor disputed within the review period is released automatically.
+
+## Where refunds go
+
+Refunds are returned to the buyer's Bondrova wallet, usually immediately once the refund is processed. From there they can be used for another deal or withdrawn to a bank account. Withdrawals are reviewed before they're paid out, for your security.
+
+## What isn't refundable
+
+• Charges from payment providers for card or bank deposits.
+• Withdrawal fees.
+• Dispute fees.
+• The escrow fee on milestones that were released.
+
+## Proof of every refund
+
+Every refund appears on the deal's receipt, and both parties are emailed the final receipt when a deal is cancelled with a refund. Each receipt has a verification code anyone can check at bondrova.com/verify.
+
+Questions about a refund? Contact support@bondrova.com with your deal reference.""",
+    },
 ]
 
 
