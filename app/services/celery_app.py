@@ -40,6 +40,10 @@ celery_app.conf.update(
             "task": "app.services.tasks.recompute_trust_scores",
             "schedule": crontab(hour=2, minute=30),
         },
+        "poll-deliveries-every-30min": {
+            "task": "app.services.tasks.poll_deliveries",
+            "schedule": crontab(minute="*/30"),
+        },
         "funding-deadline-reminders-hourly": {
             "task": "app.services.tasks.funding_deadline_sweep",
             "schedule": crontab(minute=20),

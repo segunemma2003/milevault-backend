@@ -1241,6 +1241,8 @@ def _settings_to_dict(s: PlatformSettings) -> dict:
         "high_value_checklist_threshold": getattr(s, "high_value_checklist_threshold", None),
         "funding_deadline_days": getattr(s, "funding_deadline_days", 14),
         "funding_grace_days": 3 if getattr(s, "funding_grace_days", None) is None else s.funding_grace_days,
+        "delivery_enabled": True if getattr(s, "delivery_enabled", None) is None else bool(s.delivery_enabled),
+        "delivery_fee_percent": 2.5 if getattr(s, "delivery_fee_percent", None) is None else s.delivery_fee_percent,
         "auto_release_days": getattr(s, "auto_release_days", 5),
         "invite_expiry_days": getattr(s, "invite_expiry_days", 30),
         "stale_activity_warn_days": getattr(s, "stale_activity_warn_days", 90),
@@ -1279,6 +1281,8 @@ def update_platform_settings(
     high_value_checklist_threshold: Optional[float] = Body(None),
     funding_deadline_days: Optional[int] = Body(None),
     funding_grace_days: Optional[int] = Body(None),
+    delivery_enabled: Optional[bool] = Body(None),
+    delivery_fee_percent: Optional[float] = Body(None),
     auto_release_days: Optional[int] = Body(None),
     invite_expiry_days: Optional[int] = Body(None),
     stale_activity_warn_days: Optional[int] = Body(None),
@@ -1313,6 +1317,9 @@ def update_platform_settings(
                 detail={"error": "FEE_SHARE_MISMATCH", "message": "buyer_fee_share + seller_fee_share must equal 100."},
             )
 
+    if delivery_fee_percent is not None and not (0 <= float(delivery_fee_percent) <= 50):
+        raise HTTPException(status_code=422, detail={"error": "INVALID_DELIVERY_FEE",
+                            "message": "delivery_fee_percent must be between 0 and 50."})
     if funding_grace_days is not None and not (0 <= int(funding_grace_days) <= 30):
         raise HTTPException(status_code=422, detail={"error": "INVALID_GRACE",
                             "message": "funding_grace_days must be between 0 and 30."})
@@ -1357,6 +1364,8 @@ def update_platform_settings(
         "high_value_checklist_threshold": high_value_checklist_threshold,
         "funding_deadline_days": funding_deadline_days,
         "funding_grace_days": funding_grace_days,
+        "delivery_enabled": delivery_enabled,
+        "delivery_fee_percent": delivery_fee_percent,
         "auto_release_days": auto_release_days,
         "invite_expiry_days": invite_expiry_days,
         "stale_activity_warn_days": stale_activity_warn_days,

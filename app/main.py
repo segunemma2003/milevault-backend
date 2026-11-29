@@ -25,7 +25,7 @@ from app.routers import (
     auth, users, transactions, wallet,
     disputes, messages, notifications, kyc, dashboard,
 )
-from app.routers import agents, admin, uploads, contact, content, admin_kyc, payments, admin_team, deal_documents
+from app.routers import agents, admin, uploads, contact, content, admin_kyc, payments, admin_team, deal_documents, delivery
 import app.services.notification_dispatch  # noqa: F401  (registers after-commit delivery)
 from app.routers.crypto import router as crypto_router, admin_router as crypto_admin_router
 
@@ -207,6 +207,7 @@ app.include_router(users.router, prefix=_V1)
 app.include_router(transactions.router, prefix=_V1)
 app.include_router(deal_documents.router, prefix=_V1)
 app.include_router(deal_documents.public_router, prefix=_V1)
+app.include_router(delivery.router, prefix=_V1)
 app.include_router(wallet.router, prefix=_V1)
 app.include_router(disputes.router, prefix=_V1)
 app.include_router(messages.router, prefix=_V1)

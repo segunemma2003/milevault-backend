@@ -132,3 +132,7 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS funding_grace_days INTEGE
 ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS seller_payout DOUBLE PRECISION;
 ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS settlement_fee DOUBLE PRECISION;
 ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS evidence JSON;
+
+-- Delivery (Shipbubble): admin switch and service fee (shipments table is created by create_all)
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_enabled BOOLEAN DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_fee_percent DOUBLE PRECISION DEFAULT 2.5;

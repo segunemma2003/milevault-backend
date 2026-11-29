@@ -54,6 +54,9 @@ class Settings(BaseSettings):
 
     # Payment gateways
     PAYSTACK_SECRET_KEY: str = ""      # sk_live_xxx or sk_test_xxx
+    # Delivery (Shipbubble): sb_sandbox_… for testing, sb_prod_… for live. Empty = delivery switched off.
+    SHIPBUBBLE_API_KEY: str = ""
+    SHIPBUBBLE_BASE_URL: str = "https://api.shipbubble.com/v1"
     PAYSTACK_PUBLIC_KEY: str = ""
     # Paystack Dedicated Virtual Accounts: "wema-bank" or "titan-paystack" ("test-bank" in test mode)
     PAYSTACK_DVA_PREFERRED_BANK: str = "wema-bank"

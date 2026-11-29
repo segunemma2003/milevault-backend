@@ -264,6 +264,20 @@ def cancel_unfunded_transaction(self, transaction_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="app.services.tasks.poll_deliveries")
+def poll_deliveries() -> int:
+    """Every 30 min: refresh active courier shipments in case a webhook was missed."""
+    from app.database import SessionLocal
+    from app.services import delivery
+    if not delivery.settings.SHIPBUBBLE_API_KEY:
+        return 0
+    db = SessionLocal()
+    try:
+        return delivery.poll_active(db)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="app.services.tasks.funding_deadline_sweep")
 def funding_deadline_sweep() -> dict:
     """Hourly: funding reminders (3 days / 1 day before, last day of grace), grace periods and cancellations."""

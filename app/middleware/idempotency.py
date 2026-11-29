@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse, Response
 logger = logging.getLogger(__name__)
 
 IDEMPOTENT_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-SKIP_PATHS = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/ws", "/api/v1/payments/webhooks", "/api/v1/wallet/webhook")
+SKIP_PATHS = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/ws", "/api/v1/payments/webhooks", "/api/v1/wallet/webhook", "/api/v1/delivery/webhooks")
 TTL = timedelta(hours=48)
 
 
