@@ -209,11 +209,11 @@ def test_admin_can_switch_delivery_off_and_outsiders_are_blocked(db, sb):
 
 def test_admin_switches_between_test_and_live_keys(db, sb):
     b, s, tx, m = _funded_deal(db)
-    assert R.delivery_config(s, db)["test_mode"] is True
+    assert R.delivery_config(db)["test_mode"] is True
     q = _quote(db, tx, s, m.id)
     assert q["test_mode"] is True and sb.modes[-1] is False                   # booked with the sandbox key
     db.get(PlatformSettings, "default").delivery_mode = "live"; db.commit()
-    assert R.delivery_config(s, db)["test_mode"] is False
+    assert R.delivery_config(db)["test_mode"] is False
     q2 = _quote(db, tx, s, m.id)
     assert q2["test_mode"] is False and sb.modes[-1] is True
     # an earlier test shipment keeps using the test key even after switching to live

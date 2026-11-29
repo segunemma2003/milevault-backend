@@ -73,7 +73,8 @@ class ChooseBody(BaseModel):
 
 
 @router.get("/delivery/config")
-def delivery_config(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def delivery_config(db: Session = Depends(get_db)):
+    """Public: is delivery offered, the service fee, and whether it's in test mode (no secrets)."""
     return {"enabled": dl.enabled(db), "service_fee_percent": dl.fee_percent(db), "test_mode": dl.mode(db) != "live"}
 
 
