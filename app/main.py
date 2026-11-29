@@ -120,6 +120,8 @@ async def lifespan(app: FastAPI):
 
     _seed_admin()
     _seed_default_currencies()
+    from app.services.blog_seed import seed_blog_posts
+    seed_blog_posts()
 
     # Start Redis pub/sub listener for WebSocket fan-out
     try:
