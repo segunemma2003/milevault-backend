@@ -127,6 +127,11 @@ class CancellationRequest(Base):
     response_note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     responded_at = Column(DateTime, nullable=True)
+    # Part of the escrow paid to the seller as part of the cancellation (offered by the buyer, or asked for by
+    # the seller and accepted by the buyer). Deal currency. The rest goes back to the buyer.
+    seller_payout = Column(Float, nullable=True)
+    settlement_fee = Column(Float, nullable=True)     # Bondrova's fee on that payout (as on a normal release)
+    evidence = Column(JSON, default=list)             # photos from either party: {key, by, role, name, at}
 
     transaction = relationship("Transaction", back_populates="cancellation_requests")
 

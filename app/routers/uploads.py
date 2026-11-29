@@ -40,6 +40,7 @@ FOLDER_MAP = {
     "delivery": "milestone_delivery",
     "transaction": "transaction_docs",
     "agent_evidence": "agent_evidence",
+    "cancellation": "cancellation_evidence",
     "general": "general",
     "blog": "blog_images",  # admin-only, publicly viewable
 }

@@ -127,3 +127,8 @@ ALTER TABLE milestones ADD COLUMN IF NOT EXISTS handover_confirmed_at TIMESTAMP;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS funding_grace_until TIMESTAMP;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS funding_reminders JSON;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS funding_grace_days INTEGER DEFAULT 3;
+
+-- Mutual cancellation: optional payment to the seller from escrow, and photos from both parties
+ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS seller_payout DOUBLE PRECISION;
+ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS settlement_fee DOUBLE PRECISION;
+ALTER TABLE transaction_cancellation_requests ADD COLUMN IF NOT EXISTS evidence JSON;

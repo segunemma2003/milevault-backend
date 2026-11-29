@@ -264,7 +264,7 @@ def render_contract(db: Session, c: DealContract) -> str:
 <li><strong>Delivery and release.</strong> The Seller submits each milestone with proof of delivery. The money for that milestone is released to the Seller when the Buyer approves it, when the Seller enters the Buyer's handover code, or automatically {t['review_days']} days after delivery if the Buyer neither approves nor asks for changes.</li>
 <li><strong>Changes.</strong> The Buyer may ask for revisions to a delivered milestone. Any change to these terms creates a new version of this agreement that both parties must sign again.</li>
 <li><strong>Disputes.</strong> Either party may raise a dispute before a milestone is released. Bondrova reviews the evidence and its decision on the escrowed money is final for this deal. Dispute fee: {dispute_fee}, paid by the party who raises it.</li>
-<li><strong>Cancellation.</strong> Once the deal has been accepted, it can be cancelled only if both parties agree. On cancellation, money still in escrow is returned to the Buyer; milestones already released stay paid to the Seller.</li>
+<li><strong>Cancellation.</strong> Once the deal has been accepted, it can be cancelled only if both parties agree. On cancellation, money still in escrow is returned to the Buyer, except any part the Buyer agrees to pay the Seller (Bondrova's usual fee applies to that part); milestones already released stay paid to the Seller.</li>
 {agent_clause}
 <li><strong>Electronic signature.</strong> Each party signs by typing their full name. The signature, its time and the network address it came from are recorded and bound to these exact terms (reference below).</li>
 </ol>
@@ -408,6 +408,10 @@ def receipt_summary(db: Session, tx: Transaction) -> dict:
             fees += min(float(m.buyer_fee or 0) + float(m.seller_fee or 0), funded or float(m.amount or 0))
         else:
             unreleased += funded
+    # Bondrova's fee on any part of the escrow paid to the seller when the deal was cancelled by agreement
+    from app.models.transaction import CancellationRequest
+    fees += sum(float(r.settlement_fee or 0) for r in db.query(CancellationRequest).filter(
+        CancellationRequest.transaction_id == tx.id, CancellationRequest.status == "accepted").all())
     held = max(0.0, unreleased - dispute_refunds)
     r2 = lambda v: round(v + 0.0, 2)  # noqa: E731
     return {

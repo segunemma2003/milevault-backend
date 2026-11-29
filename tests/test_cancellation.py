@@ -125,3 +125,128 @@ def test_started_deal_cannot_be_ended_by_declining_it(db):
     assert err(e) == "CANCEL_REQUIRES_AGREEMENT"
     db.refresh(tx)
     assert tx.status == "active" and avail(db, b, "USD") == (Decimal("0"), Decimal("50"))
+
+
+# ─── Paying the seller part of the escrow on cancellation; photos; agent fee ──
+
+from app.services import deal_cancellation as DC  # noqa: E402
+from app.services.s3_service import key_prefix  # noqa: E402
+
+
+def _photo(u):
+    return f"{key_prefix()}cancellation_evidence/{u.id}/abc123.jpg"
+
+
+def test_buyer_can_pay_the_seller_part_of_the_escrow_when_cancelling(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, (m1, m2) = deal(db, b, s, 100, [("Design", 40), ("Build", 60)])
+    deposit(db, b, "USD", 100)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    assert T.cancellation_options(tx.id, b, db)["max_seller_payout"] == 100
+
+    T.request_cancellation(tx.id, T.CancelRequestBody(reason="Changed plans, sorry", seller_payout=50), b, db)
+    assert any("offer to pay the seller USD 50.00" in n for n in
+               [x.message for x in db.query(__import__("app.models.notification", fromlist=["Notification"]).Notification)
+                .filter_by(user_id=s.id)])
+    out = T.accept_cancellation(tx.id, T.CancelResponseBody(), s, db)
+    assert out["refunded"] == {"USD": 50.0}
+    assert avail(db, s, "USD")[0] == Decimal("50") and avail(db, b, "USD") == (Decimal("50"), Decimal("0"))
+    assert T.transaction_to_dict(db.get(Transaction, tx.id))["cancellation_request"]["seller_payout"] == 50
+
+
+def test_cancellation_payment_pays_bondrova_fee_like_a_release(db):
+    from app.services import deal_documents as DD
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, (m1,) = deal(db, b, s, 100, [("Build", 100)])
+    mm = db.get(Milestone, m1.id); mm.buyer_fee, mm.seller_fee = 4, 2; db.commit()
+    deposit(db, b, "USD", 104)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    T.request_cancellation(tx.id, T.CancelRequestBody(reason="Half done, stopping here", seller_payout=50), s, db)
+    out = T.accept_cancellation(tx.id, T.CancelResponseBody(), b, db)
+    # seller gets 50 − 1 (their fee share); Bondrova keeps 2 + 1; buyer gets 104 − 50 − 2 = 52
+    assert avail(db, s, "USD")[0] == Decimal("49") and out["refunded"] == {"USD": 52.0}
+    sm = DD.receipt_summary(db, db.get(Transaction, tx.id))
+    assert sm["paid_into_escrow"] == sm["released_to_seller"] + sm["bondrova_fees"] + sm["refunded_to_buyer"] + sm["held_in_escrow"]
+    assert sm["bondrova_fees"] == 3 and sm["held_in_escrow"] == 0
+
+
+def test_seller_asks_buyer_decides(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 100)
+    deposit(db, b, "USD", 100)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    with pytest.raises(HTTPException) as e:
+        T.request_cancellation(tx.id, T.CancelRequestBody(reason="Work partly done", seller_payout=150), s, db)
+    assert err(e) == "PAYOUT_TOO_HIGH"
+    T.request_cancellation(tx.id, T.CancelRequestBody(reason="Work partly done", seller_payout=30), s, db)
+    with pytest.raises(HTTPException) as e:
+        T.accept_cancellation(tx.id, T.CancelResponseBody(seller_payout=10), b, db)      # can't cut what was asked
+    assert err(e) == "BELOW_REQUESTED"
+    T.accept_cancellation(tx.id, T.CancelResponseBody(seller_payout=40), b, db)          # buyer may give more
+    assert avail(db, s, "USD")[0] == Decimal("40") and avail(db, b, "USD")[0] == Decimal("60")
+
+
+def test_only_the_buyer_sets_the_amount_when_accepting(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 100)
+    deposit(db, b, "USD", 100)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    ask(db, tx, b)
+    with pytest.raises(HTTPException) as e:
+        T.accept_cancellation(tx.id, T.CancelResponseBody(seller_payout=80), s, db)
+    assert err(e) == "BUYER_ONLY"
+
+
+def test_both_parties_can_attach_photos_and_only_their_own_uploads(db):
+    b, s, x = mk(db, "buyer@x.com"), mk(db, "seller@x.com"), mk(db, "x@x.com")
+    tx, _ = deal(db, b, s, 50)
+    deposit(db, b, "USD", 50)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    T.request_cancellation(tx.id, T.CancelRequestBody(reason="Item arrived damaged", evidence=[_photo(b)]), b, db)
+    T.add_cancellation_evidence(tx.id, T.CancelEvidenceBody(evidence=[{"key": _photo(s), "name": "packing.jpg"}]), s, db)
+    with pytest.raises(HTTPException) as e:
+        T.add_cancellation_evidence(tx.id, T.CancelEvidenceBody(evidence=[_photo(b)]), s, db)   # someone else's file
+    assert err(e) == "INVALID_FILE"
+    ev = T.transaction_to_dict(db.get(Transaction, tx.id))["cancellation_request"]["evidence"]
+    assert [e["role"] for e in ev] == ["buyer", "seller"]
+    with pytest.raises(HTTPException) as e:
+        T.cancellation_evidence_url(tx.id, _photo(b), x, db)                                    # outsiders can't view
+    assert e.value.status_code == 404
+    with pytest.raises(HTTPException) as e:
+        T.cancellation_evidence_url(tx.id, f"{key_prefix()}kyc_documents/{b.id}/id.jpg", s, db)  # not on this request
+    assert e.value.status_code == 404
+
+
+def test_agent_who_finished_and_reported_keeps_the_fee_on_cancellation(db, monkeypatch):
+    calls = []
+    import app.services.agent_fee_service as A
+    monkeypatch.setattr(A, "settle_held_agent_fees_on_transaction_completed",
+                        lambda db_, tx_: calls.append(tx_.id) or {"paid": 1, "refunded": 0})
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 50)
+    ask(db, tx, b)
+    accept(db, tx, s)
+    assert calls == [tx.id]          # same rule as completion: completed verification → paid, otherwise refunded
+
+
+@pytest.mark.parametrize("finished, agent_paid, buyer_back", [(True, "8", "0"), (False, "0", "10")])
+def test_agent_fee_on_cancellation_real_ledger(db, finished, agent_paid, buyer_back):
+    from app.models.agent import Agent, AgentEarning, AgentRequest, AgentRequestStatus, AgentSpecialty, AgentStatus
+    from app.services import agent_fee_service as A
+    b, s, au = mk(db, "buyer@x.com"), mk(db, "seller@x.com"), mk(db, "agent@x.com")
+    tx, _ = deal(db, b, s, 50)
+    agent = Agent(user_id=au.id, specialty=list(AgentSpecialty)[0], specialty_details="x", status=AgentStatus.approved)
+    db.add(agent); db.flush()
+    req = AgentRequest(transaction_id=tx.id, buyer_id=b.id, agent_id=agent.id, fee_charged=10, fee_currency="USD",
+                       agent_payout_amount=8, status=AgentRequestStatus.active)
+    db.add(req); db.flush()
+    deposit(db, b, "USD", 10)
+    A.hold_agent_fee_on_agent_accept(db, req); db.commit()
+    if finished:
+        req.status = AgentRequestStatus.completed; db.commit()
+    ask(db, tx, b)
+    accept(db, tx, s)
+    assert avail(db, au, "USD")[0] == Decimal(agent_paid)
+    assert avail(db, b, "USD")[0] == Decimal(buyer_back)
+    e = db.query(AgentEarning).filter_by(request_id=req.id).one()
+    assert e.status == ("paid" if finished else "refunded")

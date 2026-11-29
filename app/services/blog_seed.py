@@ -368,11 +368,12 @@ After a deal is accepted, the buyer has a funding deadline. Both parties are rem
 
 ## 3. Both parties agree to cancel
 
-Once a deal has started, it can only be cancelled if the other party agrees. Either side sends a cancellation request with a reason, and the other accepts or declines. If they accept:
+Once a deal has started, it can only be cancelled if the other party agrees. Either side sends a cancellation request with a reason, and the other accepts or declines. Both of you can attach photos to the request to show the state of the work or goods. If they accept:
 
-• Every unreleased milestone's escrow goes back to the buyer, including the buyer's share of the escrow fee on those milestones.
+• The buyer can choose to pay the seller part of the escrow, for example for work already done. The buyer can offer it in the request, or the seller can ask for an amount, which the buyer must accept. Bondrova's usual escrow fee applies to that part, as on any release.
+• Everything else in escrow for unreleased milestones goes back to the buyer, including the buyer's share of the escrow fee on it.
 • Milestones already released stay paid to the seller.
-• Any verification-agent fee still held is refunded to the buyer.
+• A verification agent who already completed their check and submitted their report keeps their fee, because the work was done. If they hadn't finished, the fee is refunded to the buyer.
 • Only this deal's escrow is touched; money held for the buyer's other deals is not affected.
 
 ## 4. A dispute is decided
@@ -410,8 +411,16 @@ _OLD_DEADLINE = 'After a deal is accepted, the buyer has a funding deadline. If 
 _NEW_DEADLINE = 'After a deal is accepted, the buyer has a funding deadline. Both parties are reminded 3 days and 1 day before it. If no milestone has been fully paid into escrow by then, both parties are told and the buyer gets a grace period (3 days unless Bondrova sets otherwise), with a final reminder on its last day. If nothing is fully paid by the end of the grace period, the deal is cancelled automatically and any part-payment is returned to the buyer.'
 
 
+_OLD_CANCEL = "Once a deal has started, it can only be cancelled if the other party agrees. Either side sends a cancellation request with a reason, and the other accepts or declines. If they accept:\n\n• Every unreleased milestone's escrow goes back to the buyer, including the buyer's share of the escrow fee on those milestones.\n• Milestones already released stay paid to the seller.\n• Any verification-agent fee still held is refunded to the buyer.\n"
+_NEW_CANCEL = "Once a deal has started, it can only be cancelled if the other party agrees. Either side sends a cancellation request with a reason, and the other accepts or declines. Both of you can attach photos to the request to show the state of the work or goods. If they accept:\n\n• The buyer can choose to pay the seller part of the escrow, for example for work already done. The buyer can offer it in the request, or the seller can ask for an amount, which the buyer must accept. Bondrova's usual escrow fee applies to that part, as on any release.\n• Everything else in escrow for unreleased milestones goes back to the buyer, including the buyer's share of the escrow fee on it.\n• Milestones already released stay paid to the seller.\n• A verification agent who already completed their check and submitted their report keeps their fee, because the work was done. If they hadn't finished, the fee is refunded to the buyer.\n"
+
+
+def _refund_v3(cur: str) -> str:   # before cancellation payments to the seller / agent rule
+    return cur.replace(_NEW_CANCEL, _OLD_CANCEL)
+
+
 def _refund_v2(cur: str) -> str:   # before the grace period was added
-    return cur.replace(_NEW_DEADLINE, _OLD_DEADLINE)
+    return _refund_v3(cur).replace(_NEW_DEADLINE, _OLD_DEADLINE)
 
 
 def _refund_v1(cur: str) -> str:   # before withdrawals were free
@@ -422,7 +431,7 @@ def _refund_v1(cur: str) -> str:   # before withdrawals were free
         "• Charges from payment providers for card or bank deposits.\n• Withdrawal fees.\n• Dispute fees.")
 
 
-PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2]}
+PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2, _refund_v3]}
 
 
 def seed_blog_posts() -> None:

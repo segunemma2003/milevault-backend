@@ -177,6 +177,14 @@ def _payout_one_held_earning(db: Session, tx: Transaction, earning: AgentEarning
     agent.total_earnings = round(float(agent.total_earnings or 0) + payout, 8)
 
 
+def settle_held_agent_fees_on_cancellation(db: Session, tx: Transaction) -> Dict[str, Any]:
+    """
+    Deal cancelled by agreement: an agent who completed the verification (gave their report) keeps the fee —
+    the work was done. Otherwise the held fee goes back to the buyer. Same rule as on completion.
+    """
+    return settle_held_agent_fees_on_transaction_completed(db, tx)
+
+
 def settle_held_agent_fees_on_transaction_completed(db: Session, tx: Transaction) -> Dict[str, Any]:
     """
     When transaction reaches `completed`: pay held fees only if agent completed verification

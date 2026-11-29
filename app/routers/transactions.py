@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, status, Body
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, List
 from app.database import get_db
 from app.schemas.transaction import (
     TransactionCreate,
@@ -452,10 +452,18 @@ def cancel_transaction(
 
 class CancelRequestBody(BaseModel):
     reason: str
+    seller_payout: Optional[float] = None     # part of the escrow to pay the seller (buyer offers / seller asks)
+    evidence: List[Any] = []                   # uploaded photo keys (folder "cancellation")
 
 
 class CancelResponseBody(BaseModel):
     note: Optional[str] = None
+    seller_payout: Optional[float] = None     # buyer accepting may pay the seller (at least what they asked)
+    evidence: List[Any] = []
+
+
+class CancelEvidenceBody(BaseModel):
+    evidence: List[Any]
 
 
 def _locked_deal(db: Session, transaction_id: str) -> Transaction:
@@ -486,11 +494,16 @@ def request_cancellation(
     from app.services import deal_cancellation as dc
     tx = _locked_deal(db, transaction_id)
     try:
-        req = dc.create_request(db, tx, current_user.id, body.reason)
+        req = dc.create_request(db, tx, current_user.id, body.reason, body.seller_payout, body.evidence)
     except dc.CancellationError as e:
         raise _cancel_error(e)
+    pay = ""
+    if req.seller_payout:
+        pay = (f" They offer to pay the seller {tx.currency} {req.seller_payout:,.2f} from escrow; the rest goes back to the buyer."
+               if current_user.id == tx.buyer_id else
+               f" They ask to be paid {tx.currency} {req.seller_payout:,.2f} from escrow for work done; the rest goes back to the buyer.")
     _notify_deal(db, dc.other_party(tx, current_user.id), "Cancellation requested",
-                 f"{current_user.first_name} asked to cancel '{tx.title}'. Reason: {req.reason} "
+                 f"{current_user.first_name} asked to cancel '{tx.title}'. Reason: {req.reason}{pay} "
                  "The deal continues unless you accept.", tx)
     db.commit()
     return {"message": "Cancellation request sent. The other party has to accept it.",
@@ -508,7 +521,7 @@ def accept_cancellation(
     from app.services import deal_cancellation as dc
     tx = _locked_deal(db, transaction_id)
     try:
-        refunded = dc.accept_request(db, tx, current_user.id, body.note)
+        refunded = dc.accept_request(db, tx, current_user.id, body.note, body.seller_payout, body.evidence)
     except dc.CancellationError as e:
         raise _cancel_error(e)
     except InsufficientFunds as e:
@@ -519,14 +532,60 @@ def accept_cancellation(
             "message": "The escrow for this deal doesn't add up, so it can't be refunded automatically. Please contact support.",
         })
     summary = ", ".join(f"{c} {a:,.2f}" for c, a in refunded.items()) or "nothing was held in escrow"
+    accepted = dc.latest_request(db, tx.id)
+    paid = float(accepted.seller_payout or 0) if accepted else 0.0
+    paid_txt = f" {tx.currency} {paid:,.2f} of the escrow was paid to the seller as agreed." if paid else ""
     _notify_deal(db, tx.buyer_id, "Deal cancelled — refund issued",
-                 f"'{tx.title}' was cancelled by agreement. Refunded to your wallet: {summary}.", tx)
+                 f"'{tx.title}' was cancelled by agreement.{paid_txt} Refunded to your wallet: {summary}.", tx)
     _notify_deal(db, tx.seller_id, "Deal cancelled",
-                 f"'{tx.title}' was cancelled by agreement. Payments already released to you are unaffected.", tx)
+                 f"'{tx.title}' was cancelled by agreement."
+                 + (f" {tx.currency} {paid:,.2f} from escrow was paid to you as agreed (after Bondrova's fee)." if paid else "")
+                 + " Payments already released to you are unaffected.", tx)
     db.flush()
     trust_score.recompute_ids(db, [tx.buyer_id, tx.seller_id], "Deal cancelled by agreement")
     db.commit()
     return {"message": "Deal cancelled. Unreleased escrow was returned to the buyer.", "refunded": refunded}
+
+
+@router.get("/{transaction_id}/cancel-request/options")
+def cancellation_options(transaction_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """How much of the escrow could be paid to the seller if the deal is cancelled now."""
+    from app.services import deal_cancellation as dc
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx or current_user.id not in (tx.buyer_id, tx.seller_id):
+        raise HTTPException(status_code=404, detail="Deal not found")
+    return {"currency": tx.currency, "max_seller_payout": dc.max_seller_payout(db, tx)}
+
+
+@router.post("/{transaction_id}/cancel-request/evidence")
+def add_cancellation_evidence(transaction_id: str, body: CancelEvidenceBody,
+                              current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Either party adds photos to the pending cancellation request."""
+    from app.services import deal_cancellation as dc
+    tx = _locked_deal(db, transaction_id)
+    try:
+        req = dc.add_evidence(db, tx, current_user.id, body.evidence)
+    except dc.CancellationError as e:
+        raise _cancel_error(e)
+    _notify_deal(db, dc.other_party(tx, current_user.id), "New photos on the cancellation request",
+                 f"{current_user.first_name} added photos to the cancellation request for '{tx.title}'.", tx)
+    db.commit()
+    return {"message": "Photos added.", "cancellation_request": dc.request_to_dict(req)}
+
+
+@router.get("/{transaction_id}/cancel-request/evidence-url")
+def cancellation_evidence_url(transaction_id: str, key: str, current_user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    """A short-lived link to view one photo — only for the deal's parties, only for photos on its requests."""
+    from app.models.transaction import CancellationRequest
+    from app.services.s3_service import get_presigned_download_url
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx or (current_user.id not in (tx.buyer_id, tx.seller_id) and not getattr(current_user, "is_admin", False)):
+        raise HTTPException(status_code=404, detail="Deal not found")
+    reqs = db.query(CancellationRequest).filter(CancellationRequest.transaction_id == tx.id).all()
+    if not any(e.get("key") == key for r in reqs for e in (r.evidence or [])):
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return {"url": get_presigned_download_url(key, key.rsplit("/", 1)[-1])}
 
 
 @router.post("/{transaction_id}/cancel-request/reject")
