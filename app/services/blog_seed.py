@@ -364,7 +364,7 @@ Nothing has been paid into escrow yet, so there's nothing to refund. Whoever sen
 
 ## 2. The deal isn't funded by the funding deadline
 
-After a deal is accepted, the buyer has a funding deadline. If no milestone has been fully paid into escrow by then, the deal is cancelled automatically and any part-payment is returned to the buyer.
+After a deal is accepted, the buyer has a funding deadline. Both parties are reminded 3 days and 1 day before it. If no milestone has been fully paid into escrow by then, both parties are told and the buyer gets a grace period (3 days unless Bondrova sets otherwise), with a final reminder on its last day. If nothing is fully paid by the end of the grace period, the deal is cancelled automatically and any part-payment is returned to the buyer.
 
 ## 3. Both parties agree to cancel
 
@@ -406,13 +406,23 @@ Questions about a refund? Contact support@bondrova.com with your deal reference.
 
 # Earlier seeded wording, per slug, as a function of the current text. A post whose content still
 # equals the earlier wording (i.e. never edited in the admin) is updated to the current text.
-PREVIOUS_CONTENT = {
-    "escrow-refund-policy": lambda cur: cur.replace(
+_OLD_DEADLINE = 'After a deal is accepted, the buyer has a funding deadline. If no milestone has been fully paid into escrow by then, the deal is cancelled automatically and any part-payment is returned to the buyer.'
+_NEW_DEADLINE = 'After a deal is accepted, the buyer has a funding deadline. Both parties are reminded 3 days and 1 day before it. If no milestone has been fully paid into escrow by then, both parties are told and the buyer gets a grace period (3 days unless Bondrova sets otherwise), with a final reminder on its last day. If nothing is fully paid by the end of the grace period, the deal is cancelled automatically and any part-payment is returned to the buyer.'
+
+
+def _refund_v2(cur: str) -> str:   # before the grace period was added
+    return cur.replace(_NEW_DEADLINE, _OLD_DEADLINE)
+
+
+def _refund_v1(cur: str) -> str:   # before withdrawals were free
+    return _refund_v2(cur).replace(
         "withdrawn to a bank account. Withdrawing is currently free. Withdrawals are reviewed",
         "withdrawn to a bank account. Withdrawals are reviewed").replace(
         "• Charges from payment providers for card or bank deposits.\n• Dispute fees.",
-        "• Charges from payment providers for card or bank deposits.\n• Withdrawal fees.\n• Dispute fees."),
-}
+        "• Charges from payment providers for card or bank deposits.\n• Withdrawal fees.\n• Dispute fees.")
+
+
+PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2]}
 
 
 def seed_blog_posts() -> None:
@@ -428,8 +438,8 @@ def seed_blog_posts() -> None:
                 if existing:
                     if not existing.cover_image_url:   # add a picture, never replace one chosen in the admin
                         existing.cover_image_url = cover
-                    prev = PREVIOUS_CONTENT.get(p["slug"])
-                    if prev and existing.content == prev(p["content"]):   # still our earlier text → refresh it
+                    earlier = {f(p["content"]) for f in PREVIOUS_CONTENT.get(p["slug"], [])}
+                    if existing.content in earlier:   # still one of our earlier texts (not edited) → refresh it
                         existing.content = p["content"]
                     continue
                 now = datetime.utcnow()

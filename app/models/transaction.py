@@ -29,6 +29,8 @@ class Transaction(Base):
     terms_accepted = Column(Boolean, default=False)
     expected_completion_date = Column(DateTime, nullable=True)
     funding_deadline = Column(DateTime, nullable=True)   # auto-cancel if no milestone funded
+    funding_grace_until = Column(DateTime, nullable=True)   # set when the deadline passes unfunded: final date
+    funding_reminders = Column(JSON, default=list)          # reminder stages already sent (3d, 1d, grace, grace_1d)
     service_fee_payment = Column(String(10), default="buyer")  # buyer | seller | split
     buyer_fee_ratio = Column(Float, default=100.0)
     seller_fee_ratio = Column(Float, default=0.0)

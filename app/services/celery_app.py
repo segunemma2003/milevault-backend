@@ -40,6 +40,10 @@ celery_app.conf.update(
             "task": "app.services.tasks.recompute_trust_scores",
             "schedule": crontab(hour=2, minute=30),
         },
+        "funding-deadline-reminders-hourly": {
+            "task": "app.services.tasks.funding_deadline_sweep",
+            "schedule": crontab(minute=20),
+        },
         "expire-stale-invitations-daily": {
             "task": "app.services.tasks.expire_stale_invitations",
             "schedule": crontab(hour=3, minute=15),

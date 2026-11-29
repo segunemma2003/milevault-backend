@@ -264,6 +264,18 @@ def cancel_unfunded_transaction(self, transaction_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="app.services.tasks.funding_deadline_sweep")
+def funding_deadline_sweep() -> dict:
+    """Hourly: funding reminders (3 days / 1 day before, last day of grace), grace periods and cancellations."""
+    from app.database import SessionLocal
+    from app.services.funding_deadline_enforcement import sweep
+    db = SessionLocal()
+    try:
+        return sweep(db)
+    finally:
+        db.close()
+
+
 @celery_app.task(
     bind=True,
     max_retries=2,

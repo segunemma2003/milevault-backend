@@ -62,7 +62,7 @@ def _milestones(db: Session, tx: Transaction) -> list[Milestone]:
 def build_terms(db: Session, tx: Transaction) -> dict:
     """Everything both parties agree to. Changing any of it creates a new contract version."""
     from app.services.fees import platform_settings
-    from app.services.platform_timeline import get_auto_release_days, get_funding_deadline_days
+    from app.services.platform_timeline import get_auto_release_days, get_funding_deadline_days, get_funding_grace_days
 
     s = platform_settings(db)
     agent = None
@@ -95,13 +95,14 @@ def build_terms(db: Session, tx: Transaction) -> dict:
         "fee_paid_by": tx.service_fee_payment or "buyer",
         "review_days": get_auto_release_days(db),
         "funding_deadline_days": get_funding_deadline_days(db),
+        "funding_grace_days": get_funding_grace_days(db),
         "dispute_fee": {"fixed": float(s.dispute_fee_fixed or 0), "percent": float(s.dispute_fee_percent or 0)},
     }
 
 
 # Platform-wide rules quoted in the contract. They're fixed when a version is created, so an admin
 # changing a setting later doesn't silently reset every deal's signatures.
-PLATFORM_KEYS = ("review_days", "funding_deadline_days", "dispute_fee")
+PLATFORM_KEYS = ("review_days", "funding_deadline_days", "funding_grace_days", "dispute_fee")
 
 
 def terms_hash(terms: dict) -> str:
@@ -206,6 +207,13 @@ def _page(title: str, body: str, extra_css: str = "") -> str:
             f"<style>{_PAGE_CSS}{extra_css}</style></head><body>{_TOOLBAR}<div class='sheet'>{body}</div></body></html>")
 
 
+def _grace_clause(t: dict) -> str:
+    g = t.get("funding_grace_days")
+    if g is None:   # contracts made before the grace period existed
+        return ""
+    return f" and, once it passes, given a grace period of {g} day{'s' if g != 1 else ''} with a final notice" if g else ""
+
+
 def render_contract(db: Session, c: DealContract) -> str:
     t = c.terms
     doc = issue_contract(db, c)
@@ -251,7 +259,7 @@ def render_contract(db: Session, c: DealContract) -> str:
 <tr><td></td><td><strong>Total</strong></td><td></td><td class="num"><strong>{_money(cur, t['amount'])}</strong></td></tr></table>
 <h2>3. Terms</h2>
 <ol>
-<li><strong>Payment into escrow.</strong> The Buyer pays each milestone into Bondrova escrow. Work on a milestone starts only once it is fully paid. If no milestone is fully paid within {t['funding_deadline_days']} days of the deal being accepted, the deal is cancelled and any part-payment is returned to the Buyer.</li>
+<li><strong>Payment into escrow.</strong> The Buyer pays each milestone into Bondrova escrow. Work on a milestone starts only once it is fully paid. If no milestone is fully paid within {t['funding_deadline_days']} days of the deal being accepted, both parties are reminded before the deadline{_grace_clause(t)}; if still nothing is fully paid, the deal is cancelled and any part-payment is returned to the Buyer.</li>
 <li><strong>Escrow fee.</strong> Bondrova's escrow fee is paid by {payer}, as shown on each milestone when the deal was created.</li>
 <li><strong>Delivery and release.</strong> The Seller submits each milestone with proof of delivery. The money for that milestone is released to the Seller when the Buyer approves it, when the Seller enters the Buyer's handover code, or automatically {t['review_days']} days after delivery if the Buyer neither approves nor asks for changes.</li>
 <li><strong>Changes.</strong> The Buyer may ask for revisions to a delivered milestone. Any change to these terms creates a new version of this agreement that both parties must sign again.</li>

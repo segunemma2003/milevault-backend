@@ -1240,6 +1240,7 @@ def _settings_to_dict(s: PlatformSettings) -> dict:
         "max_transaction_amount": s.max_transaction_amount,
         "high_value_checklist_threshold": getattr(s, "high_value_checklist_threshold", None),
         "funding_deadline_days": getattr(s, "funding_deadline_days", 14),
+        "funding_grace_days": 3 if getattr(s, "funding_grace_days", None) is None else s.funding_grace_days,
         "auto_release_days": getattr(s, "auto_release_days", 5),
         "invite_expiry_days": getattr(s, "invite_expiry_days", 30),
         "stale_activity_warn_days": getattr(s, "stale_activity_warn_days", 90),
@@ -1277,6 +1278,7 @@ def update_platform_settings(
     max_transaction_amount: Optional[float] = Body(None),
     high_value_checklist_threshold: Optional[float] = Body(None),
     funding_deadline_days: Optional[int] = Body(None),
+    funding_grace_days: Optional[int] = Body(None),
     auto_release_days: Optional[int] = Body(None),
     invite_expiry_days: Optional[int] = Body(None),
     stale_activity_warn_days: Optional[int] = Body(None),
@@ -1311,6 +1313,9 @@ def update_platform_settings(
                 detail={"error": "FEE_SHARE_MISMATCH", "message": "buyer_fee_share + seller_fee_share must equal 100."},
             )
 
+    if funding_grace_days is not None and not (0 <= int(funding_grace_days) <= 30):
+        raise HTTPException(status_code=422, detail={"error": "INVALID_GRACE",
+                            "message": "funding_grace_days must be between 0 and 30."})
     if funding_deadline_days is not None and not (1 <= int(funding_deadline_days) <= 366):
         raise HTTPException(
             status_code=422,
@@ -1351,6 +1356,7 @@ def update_platform_settings(
         "max_transaction_amount": max_transaction_amount,
         "high_value_checklist_threshold": high_value_checklist_threshold,
         "funding_deadline_days": funding_deadline_days,
+        "funding_grace_days": funding_grace_days,
         "auto_release_days": auto_release_days,
         "invite_expiry_days": invite_expiry_days,
         "stale_activity_warn_days": stale_activity_warn_days,

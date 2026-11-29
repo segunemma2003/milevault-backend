@@ -122,3 +122,8 @@ ALTER TABLE milestones ADD COLUMN IF NOT EXISTS handover_code_hash VARCHAR(128);
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS handover_code_expires_at TIMESTAMP;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS handover_attempts INTEGER DEFAULT 0;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS handover_confirmed_at TIMESTAMP;
+
+-- Funding deadline: reminders and a grace period before an unfunded deal is cancelled
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS funding_grace_until TIMESTAMP;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS funding_reminders JSON;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS funding_grace_days INTEGER DEFAULT 3;

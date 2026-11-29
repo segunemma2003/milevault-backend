@@ -11,6 +11,13 @@ def get_funding_deadline_days(db: Session) -> int:
     return max(1, min(366, int(settings.FUNDING_DEADLINE_DAYS)))
 
 
+def get_funding_grace_days(db: Session) -> int:
+    """Extra days after a missed funding deadline before the deal is cancelled (0 = cancel at the deadline)."""
+    ps = db.query(PlatformSettings).filter(PlatformSettings.id == "default").first()
+    v = getattr(ps, "funding_grace_days", None) if ps is not None else None
+    return 3 if v is None else max(0, min(30, int(v)))
+
+
 def get_auto_release_days(db: Session) -> int:
     ps = db.query(PlatformSettings).filter(PlatformSettings.id == "default").first()
     if ps is not None and getattr(ps, "auto_release_days", None) is not None:

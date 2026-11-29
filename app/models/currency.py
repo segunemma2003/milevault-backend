@@ -148,6 +148,7 @@ class PlatformSettings(Base):
 
     # Days after seller accepts until funding deadline job runs (1–366)
     funding_deadline_days = Column(Integer, default=14, nullable=False)
+    funding_grace_days = Column(Integer, default=3, nullable=True)   # extra days after the deadline, with a warning
     # Buyer inactivity window after delivery before auto-release (3–7)
     auto_release_days = Column(Integer, default=5, nullable=False)
 

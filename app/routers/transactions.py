@@ -171,6 +171,7 @@ def transaction_to_dict(tx: Transaction) -> dict:
         "supporting_url": tx.supporting_url,
         "contract_signed": tx.contract_signed,
         "funding_deadline": tx.funding_deadline.isoformat() if tx.funding_deadline else None,
+        "funding_grace_until": tx.funding_grace_until.isoformat() if getattr(tx, "funding_grace_until", None) else None,
         "locked_exchange_rate": tx.locked_exchange_rate,
         "locked_rate_from": tx.locked_rate_from,
         "locked_rate_to": tx.locked_rate_to,
@@ -686,6 +687,7 @@ def accept_transaction(
 
     tx.status = "funding_in_progress"
     tx.funding_deadline = datetime.utcnow() + timedelta(days=get_funding_deadline_days(db))
+    tx.funding_grace_until, tx.funding_reminders = None, []
     if current_user.id == tx.seller_id:
         create_notification(
             db,

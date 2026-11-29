@@ -4,7 +4,7 @@ Returns a small status dict; mutates DB and commits are the caller's responsibil
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict
 
 from sqlalchemy.orm import Session
@@ -26,11 +26,25 @@ def enforce_funding_deadline_if_due(db: Session, transaction_id: str) -> Dict[st
         return {"status": "skipped", "reason": tx.status, "commit": False}
     if tx.status not in ("funding_in_progress", "partially_funded", "active", "approved"):
         return {"status": "skipped", "reason": f"status={tx.status}", "commit": False}
-    if not tx.funding_deadline or datetime.utcnow() < tx.funding_deadline:
+    now = datetime.utcnow()
+    if not tx.funding_deadline or now < tx.funding_deadline:
         return {"status": "not_yet_due", "commit": False}
 
     milestones = db.query(Milestone).filter(Milestone.transaction_id == tx.id).all()
     any_fully_funded = any(m.is_funded for m in milestones)
+
+    # Missed deadline with nothing fully paid: give a grace period (and tell both parties) before cancelling.
+    if not any_fully_funded:
+        from app.services.platform_timeline import get_funding_grace_days
+        grace = get_funding_grace_days(db)
+        if grace > 0 and tx.funding_grace_until is None:
+            # Counted from when they're told, so a late check never shortens the grace period.
+            tx.funding_grace_until = now + timedelta(days=grace)
+            _mark(tx, "grace")
+            _notify_grace_started(db, tx, milestones)
+            return {"status": "grace_started", "grace_until": tx.funding_grace_until.isoformat(), "commit": True}
+        if tx.funding_grace_until is not None and now < tx.funding_grace_until:
+            return {"status": "in_grace", "commit": False}
 
     def refund_milestone_escrow_to_buyer(m: Milestone) -> float:
         amt = float(m.funded_amount or 0)
@@ -116,3 +130,134 @@ def enforce_funding_deadline_if_due(db: Session, transaction_id: str) -> Dict[st
         related_item_type="transaction",
     )
     return {"status": "partial_refunds", "transaction_id": transaction_id, "commit": True}
+
+
+
+# ─── Reminders ───────────────────────────────────────────────────────────────
+
+FUNDING_STATUSES = ("funding_in_progress", "partially_funded", "active", "approved")
+_PRE_DEADLINE = (("1d", 1), ("3d", 3))   # most urgent first
+
+
+def _when(d: datetime) -> str:
+    return d.strftime("%d %b %Y, %H:%M UTC")
+
+
+def _mark(tx: Transaction, *stages: str) -> None:
+    sent = list(tx.funding_reminders or [])
+    for st in stages:
+        if st not in sent:
+            sent.append(st)
+    tx.funding_reminders = sent   # reassign so the JSON change is saved
+
+
+def _due_now(milestones) -> tuple[str, float, str] | None:
+    """The first open milestone and what's still due on it (price + buyer fee − paid)."""
+    from app.services.fees import fund_target
+    open_ms = [m for m in sorted(milestones, key=lambda m: (m.created_at or datetime.min, m.id))
+               if m.status not in ("completed", "cancelled")]
+    if not open_ms:
+        return None
+    m = open_ms[0]
+    return m.title, round(max(0.0, fund_target(m) - float(m.funded_amount or 0)), 2), (m.currency or "")
+
+
+def _notify_both(db: Session, tx: Transaction, buyer_title: str, buyer_msg: str, seller_title: str, seller_msg: str) -> None:
+    create_notification(db, tx.buyer_id, buyer_title, buyer_msg, "payment",
+                        related_item_id=tx.id, related_item_type="transaction")
+    if tx.seller_id:
+        create_notification(db, tx.seller_id, seller_title, seller_msg, "payment",
+                            related_item_id=tx.id, related_item_type="transaction")
+
+
+def _first_due_text(tx: Transaction, milestones) -> str:
+    d = _due_now(milestones)
+    if not d:
+        return ""
+    title, due, cur = d
+    return f" Pay '{title}' in full ({(cur or tx.currency)} {due:,.2f}) to start the deal."
+
+
+def _notify_grace_started(db: Session, tx: Transaction, milestones) -> None:
+    final = _when(tx.funding_grace_until)
+    _notify_both(
+        db, tx,
+        "Funding deadline passed — grace period",
+        f"No milestone in '{tx.title}' was fully paid by the deadline. You have a grace period until {final}."
+        f"{_first_due_text(tx, milestones)} If nothing is fully paid by then, the deal will be cancelled and any part-payment "
+        f"returned to your wallet.",
+        "Buyer missed the funding deadline — grace period",
+        f"The buyer hasn't fully paid any milestone in '{tx.title}'. They have a grace period until {final}. "
+        f"If nothing is fully paid by then, the deal will be cancelled. Don't start work until a milestone is fully paid.",
+    )
+
+
+def send_funding_reminders(db: Session, tx: Transaction, now: datetime | None = None) -> bool:
+    """Reminders before the deadline (3 days, 1 day) and on the last day of the grace period. Once each."""
+    now = now or datetime.utcnow()
+    if tx.status not in FUNDING_STATUSES or not tx.funding_deadline:
+        return False
+    milestones = db.query(Milestone).filter(Milestone.transaction_id == tx.id).all()
+    if any(m.is_funded for m in milestones):
+        return False   # the deal has started; nothing to remind about
+    sent = set(tx.funding_reminders or [])
+    if tx.funding_grace_until is None:
+        left = tx.funding_deadline - now
+        if left <= timedelta(0):
+            return False
+        for i, (stage, days) in enumerate(_PRE_DEADLINE):
+            if left <= timedelta(days=days):
+                if stage in sent:
+                    return False
+                _mark(tx, *[st for st, _ in _PRE_DEADLINE[i:]])   # don't send the earlier one afterwards
+                deadline = _when(tx.funding_deadline)
+                _notify_both(
+                    db, tx,
+                    "Reminder: fund your deal",
+                    f"'{tx.title}' needs a fully paid milestone by {deadline}.{_first_due_text(tx, milestones)} "
+                    f"If nothing is fully paid by then, you'll get a short grace period, after which the deal is cancelled.",
+                    "Waiting for the buyer to fund",
+                    f"The buyer hasn't fully paid any milestone in '{tx.title}' yet. Their deadline is {deadline}. "
+                    f"We've reminded them.",
+                )
+                return True
+        return False
+    left = tx.funding_grace_until - now
+    if timedelta(0) < left <= timedelta(days=1) and "grace_1d" not in sent and "grace" in sent:
+        grace_len = tx.funding_grace_until - (tx.funding_deadline or tx.funding_grace_until)
+        if grace_len > timedelta(days=1):   # a one-day grace period already got its notice
+            _mark(tx, "grace_1d")
+            final = _when(tx.funding_grace_until)
+            _notify_both(
+                db, tx,
+                "Last day to fund your deal",
+                f"The grace period for '{tx.title}' ends {final}.{_first_due_text(tx, milestones)} "
+                f"After that the deal is cancelled and any part-payment returned to your wallet.",
+                "Deal may be cancelled tomorrow",
+                f"The buyer's grace period for '{tx.title}' ends {final}. If no milestone is fully paid by then, the deal is cancelled.",
+            )
+            return True
+    return False
+
+
+def sweep(db: Session) -> dict:
+    """Hourly: send due reminders and apply deadlines/grace periods for every deal still waiting for funding."""
+    ids = [r[0] for r in db.query(Transaction.id).filter(
+        Transaction.status.in_(FUNDING_STATUSES), Transaction.funding_deadline.isnot(None)).all()]
+    out = {"checked": len(ids), "reminded": 0, "enforced": 0}
+    for tid in ids:
+        try:
+            tx = db.query(Transaction).filter(Transaction.id == tid).with_for_update().first()
+            if tx is None:
+                continue
+            if send_funding_reminders(db, tx):
+                out["reminded"] += 1
+            r = enforce_funding_deadline_if_due(db, tid)
+            if r.get("commit"):
+                out["enforced"] += 1
+            db.commit()
+        except Exception:  # noqa: BLE001 — one bad deal must not stop the sweep
+            db.rollback()
+            import logging
+            logging.getLogger("bondrova.funding").exception("funding sweep failed for %s", tid)
+    return out
