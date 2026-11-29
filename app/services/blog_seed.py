@@ -12,6 +12,8 @@ logger = logging.getLogger("bondrova.blog_seed")
 
 AUTHOR = "Bondrova Team"
 CATEGORY = "Use cases"
+# Free CC0 (public-domain) photos from Wikimedia Commons / rawpixel, served by the frontend.
+COVER_BASE = "https://bondrova.com/images/blog"
 
 POSTS = [
     {
@@ -165,11 +167,16 @@ def seed_blog_posts() -> None:
         try:
             added = 0
             for p in POSTS:
-                if db.query(BlogPost.id).filter(BlogPost.slug == p["slug"]).first():
+                cover = f"{COVER_BASE}/{p['slug']}.jpg"
+                existing = db.query(BlogPost).filter(BlogPost.slug == p["slug"]).first()
+                if existing:
+                    if not existing.cover_image_url:   # add a picture, never replace one chosen in the admin
+                        existing.cover_image_url = cover
                     continue
                 now = datetime.utcnow()
                 db.add(BlogPost(slug=p["slug"], title=p["title"], excerpt=p["excerpt"], content=p["content"],
-                                category=CATEGORY, author_name=AUTHOR, is_published=True, published_at=now))
+                                category=CATEGORY, author_name=AUTHOR, cover_image_url=cover,
+                                is_published=True, published_at=now))
                 added += 1
             db.commit()
             if added:
