@@ -126,11 +126,6 @@ SITE_URL = "https://bondrova.com"
 STATIC_PAGES = [
     ("/", "weekly", "1.0"),
     ("/how-it-works", "monthly", "0.9"),
-    ("/milestone-payments", "monthly", "0.9"),
-    ("/escrow-nigeria", "monthly", "0.9"),
-    ("/escrow-for-freelancers", "monthly", "0.8"),
-    ("/safe-online-payments", "monthly", "0.8"),
-    ("/verify", "yearly", "0.4"),
     ("/security", "monthly", "0.7"),
     ("/faq", "monthly", "0.8"),
     ("/about", "monthly", "0.6"),
