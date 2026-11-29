@@ -152,6 +152,8 @@ class PlatformSettings(Base):
     delivery_enabled = Column(Boolean, default=True, nullable=True)         # offer Bondrova delivery on deals
     delivery_fee_percent = Column(Float, default=2.5, nullable=True)        # Bondrova service fee on top of the courier price
     delivery_mode = Column(String(10), default="test", nullable=True)       # test (sandbox key) | live (production key)
+    referral_enabled = Column(Boolean, default=True, nullable=True)         # pay inviters a share of the invited user's first deal
+    referral_percent = Column(Float, default=1.0, nullable=True)            # % of that first completed deal
     # Buyer inactivity window after delivery before auto-release (3–7)
     auto_release_days = Column(Integer, default=5, nullable=False)
 

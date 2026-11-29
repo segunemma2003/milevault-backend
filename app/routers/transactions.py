@@ -1407,6 +1407,12 @@ def _release_milestone_escrow(db: Session, tx: Transaction, milestone: Milestone
         settle_held_agent_fees_on_transaction_completed(db, tx)
         from app.services.deal_documents import queue_receipt_email
         queue_receipt_email(db, tx, "Your deal is complete and every milestone has been released.")
+        try:
+            from app.services.referrals import reward_on_completion
+            with db.begin_nested():
+                reward_on_completion(db, tx)
+        except Exception:  # noqa: BLE001 — a referral problem must never block a release
+            logger.exception("referral reward failed for %s", tx.id)
 
     # Trust Scores for both sides (after the deal's status is final, so this deal counts)
     db.flush()

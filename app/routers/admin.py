@@ -609,7 +609,7 @@ def create_refund(
     """
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
-        raise HTTPException(status_code=404, detail={"error": "TRANSACTION_NOT_FOUND", "message": "Transaction not found."})
+        raise HTTPException(status_code=404, detail={"error": "TRANSACTION_NOT_FOUND", "message": "Deal not found."})
 
     recipient = db.query(User).filter(User.id == refund_to_user_id).first()
     if not recipient:
@@ -628,7 +628,7 @@ def create_refund(
             status_code=422,
             detail={
                 "error": "AMOUNT_EXCEEDS_TRANSACTION",
-                "message": f"Refund amount ({amount}) cannot exceed the transaction amount ({tx.amount}).",
+                "message": f"Refund amount ({amount}) cannot exceed the deal amount ({tx.amount}).",
             },
         )
 
@@ -643,7 +643,7 @@ def create_refund(
         if not ms:
             raise HTTPException(
                 status_code=422,
-                detail={"error": "INVALID_MILESTONE", "message": "milestone_id does not belong to this transaction."},
+                detail={"error": "INVALID_MILESTONE", "message": "milestone_id does not belong to this deal."},
             )
 
     refund = Refund(
@@ -939,7 +939,7 @@ def force_status(
         )
     tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if not tx:
-        raise HTTPException(status_code=404, detail={"error": "NOT_FOUND", "message": "Transaction not found."})
+        raise HTTPException(status_code=404, detail={"error": "NOT_FOUND", "message": "Deal not found."})
 
     old_status = tx.status
     tx.status = new_status
@@ -949,7 +949,7 @@ def force_status(
             _notify(db, uid, "Deal Status Changed",
                     f"Bondrova has updated your deal '{tx.title}' from '{old_status}' to '{new_status}'. Reason: {reason}")
     db.commit()
-    return {"message": f"Transaction status changed from '{old_status}' to '{new_status}'."}
+    return {"message": f"Deal status changed from '{old_status}' to '{new_status}'."}
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1025,7 +1025,7 @@ def admin_get_dispute(
 
     tx = dispute.transaction
     if not tx:
-        raise HTTPException(status_code=404, detail={"error": "TRANSACTION_MISSING", "message": "Associated transaction not found."})
+        raise HTTPException(status_code=404, detail={"error": "TRANSACTION_MISSING", "message": "Associated deal not found."})
 
     buyer = db.query(User).filter(User.id == tx.buyer_id).first()
     seller = db.query(User).filter(User.id == tx.seller_id).first() if tx.seller_id else None
@@ -1244,6 +1244,8 @@ def _settings_to_dict(s: PlatformSettings) -> dict:
         "delivery_enabled": True if getattr(s, "delivery_enabled", None) is None else bool(s.delivery_enabled),
         "delivery_fee_percent": 2.5 if getattr(s, "delivery_fee_percent", None) is None else s.delivery_fee_percent,
         "delivery_mode": getattr(s, "delivery_mode", None) or "test",
+        "referral_enabled": True if getattr(s, "referral_enabled", None) is None else bool(s.referral_enabled),
+        "referral_percent": 1.0 if getattr(s, "referral_percent", None) is None else s.referral_percent,
         "delivery_keys": {k: bool(v) for k, v in __import__("app.services.delivery", fromlist=["_keys"])._keys().items()},
         "auto_release_days": getattr(s, "auto_release_days", 5),
         "invite_expiry_days": getattr(s, "invite_expiry_days", 30),
@@ -1286,6 +1288,8 @@ def update_platform_settings(
     delivery_enabled: Optional[bool] = Body(None),
     delivery_fee_percent: Optional[float] = Body(None),
     delivery_mode: Optional[str] = Body(None),
+    referral_enabled: Optional[bool] = Body(None),
+    referral_percent: Optional[float] = Body(None),
     auto_release_days: Optional[int] = Body(None),
     invite_expiry_days: Optional[int] = Body(None),
     stale_activity_warn_days: Optional[int] = Body(None),
@@ -1320,6 +1324,8 @@ def update_platform_settings(
                 detail={"error": "FEE_SHARE_MISMATCH", "message": "buyer_fee_share + seller_fee_share must equal 100."},
             )
 
+    if referral_percent is not None and not (0 <= float(referral_percent) <= 20):
+        raise HTTPException(status_code=422, detail={"error": "INVALID_REFERRAL", "message": "referral_percent must be between 0 and 20."})
     if delivery_mode is not None and delivery_mode not in ("test", "live"):
         raise HTTPException(status_code=422, detail={"error": "INVALID_DELIVERY_MODE", "message": "delivery_mode must be test or live."})
     if delivery_fee_percent is not None and not (0 <= float(delivery_fee_percent) <= 50):
@@ -1372,6 +1378,8 @@ def update_platform_settings(
         "delivery_enabled": delivery_enabled,
         "delivery_fee_percent": delivery_fee_percent,
         "delivery_mode": delivery_mode,
+        "referral_enabled": referral_enabled,
+        "referral_percent": referral_percent,
         "auto_release_days": auto_release_days,
         "invite_expiry_days": invite_expiry_days,
         "stale_activity_warn_days": stale_activity_warn_days,

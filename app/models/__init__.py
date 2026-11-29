@@ -17,3 +17,4 @@ __all__ = [
 ]
 from app.models import trust  # noqa: F401,E402 — Trust Score tables
 from app.models.delivery import Shipment  # noqa: F401
+from app.models.referral import ReferralReward  # noqa: F401

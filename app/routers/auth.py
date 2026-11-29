@@ -205,6 +205,11 @@ def register(payload: RegisterRequest, response: Response, background_tasks: Bac
         ).all()
         for txn in pending_invites:
             txn.seller_id = user.id
+        try:
+            from app.services.referrals import attach_on_signup
+            attach_on_signup(db, user, getattr(payload, "ref", None), pending_invites)
+        except Exception as exc:  # noqa: BLE001 — never block sign-up over a referral
+            logger.warning(f"Referral attach skipped: {exc}")
         if pending_invites:
             logger.info(f"Auto-linked {len(pending_invites)} pending transaction(s) to new user {user.email}")
     except Exception as exc:

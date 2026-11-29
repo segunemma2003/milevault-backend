@@ -22,6 +22,9 @@ class User(Base):
     is_kyc_verified = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
     is_email_verified = Column(Boolean, default=False)
+    # Referrals: whoever brought this user in (invite link or deal invitation) earns a share of their first deal
+    referral_code = Column(String(16), unique=True, nullable=True, index=True)
+    referred_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     email_verification_token = Column(String(128), nullable=True, index=True)
     email_verification_expires_at = Column(DateTime, nullable=True)
     password_reset_token = Column(String(128), nullable=True, index=True)

@@ -8,6 +8,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str
     role: str = "buyer"
+    ref: Optional[str] = None     # invite code from a referral link
 
 
 class LoginRequest(BaseModel):

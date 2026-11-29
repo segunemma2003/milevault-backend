@@ -233,6 +233,14 @@ def delete_logo(current_user: User = Depends(get_current_user), db: Session = De
     return current_user
 
 
+@router.get("/me/referrals", summary="My invite link, people I invited and referral rewards")
+def my_referrals(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services.referrals import summary
+    out = summary(db, current_user)
+    db.commit()   # keeps a newly created invite code
+    return out
+
+
 @router.get("/{user_id}/profile", summary="Public transaction reputation (shareable, no sign-in needed)")
 def public_profile(user_id: str, db: Session = Depends(get_db)):
     from app.services.reputation import public_profile as build

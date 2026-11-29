@@ -138,3 +138,10 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_enabled BOOLEAN 
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_fee_percent DOUBLE PRECISION DEFAULT 2.5;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS delivery_mode VARCHAR(10) DEFAULT 'test';
 ALTER TABLE shipments ADD COLUMN IF NOT EXISTS livemode BOOLEAN DEFAULT FALSE;
+
+-- Referrals: invite code, who invited whom, admin switch and percentage (referral_rewards created by create_all)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code VARCHAR(16);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by VARCHAR REFERENCES users(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ix_users_referral_code ON users(referral_code);
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS referral_enabled BOOLEAN DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS referral_percent DOUBLE PRECISION DEFAULT 1.0;
