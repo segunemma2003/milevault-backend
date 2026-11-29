@@ -387,12 +387,11 @@ Released money has been paid to the seller, so it can't be refunded through escr
 
 ## Where refunds go
 
-Refunds are returned to the buyer's Bondrova wallet, usually immediately once the refund is processed. From there they can be used for another deal or withdrawn to a bank account. Withdrawals are reviewed before they're paid out, for your security.
+Refunds are returned to the buyer's Bondrova wallet, usually immediately once the refund is processed. From there they can be used for another deal or withdrawn to a bank account. Withdrawing is currently free. Withdrawals are reviewed before they're paid out, for your security.
 
 ## What isn't refundable
 
 • Charges from payment providers for card or bank deposits.
-• Withdrawal fees.
 • Dispute fees.
 • The escrow fee on milestones that were released.
 
@@ -403,6 +402,17 @@ Every refund appears on the deal's receipt, and both parties are emailed the fin
 Questions about a refund? Contact support@bondrova.com with your deal reference.""",
     },
 ]
+
+
+# Earlier seeded wording, per slug, as a function of the current text. A post whose content still
+# equals the earlier wording (i.e. never edited in the admin) is updated to the current text.
+PREVIOUS_CONTENT = {
+    "escrow-refund-policy": lambda cur: cur.replace(
+        "withdrawn to a bank account. Withdrawing is currently free. Withdrawals are reviewed",
+        "withdrawn to a bank account. Withdrawals are reviewed").replace(
+        "• Charges from payment providers for card or bank deposits.\n• Dispute fees.",
+        "• Charges from payment providers for card or bank deposits.\n• Withdrawal fees.\n• Dispute fees."),
+}
 
 
 def seed_blog_posts() -> None:
@@ -418,6 +428,9 @@ def seed_blog_posts() -> None:
                 if existing:
                     if not existing.cover_image_url:   # add a picture, never replace one chosen in the admin
                         existing.cover_image_url = cover
+                    prev = PREVIOUS_CONTENT.get(p["slug"])
+                    if prev and existing.content == prev(p["content"]):   # still our earlier text → refresh it
+                        existing.content = p["content"]
                     continue
                 now = datetime.utcnow()
                 db.add(BlogPost(slug=p["slug"], title=p["title"], excerpt=p["excerpt"], content=p["content"],
