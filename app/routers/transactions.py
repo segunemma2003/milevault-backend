@@ -87,6 +87,7 @@ def milestone_to_public_dict(m: Milestone) -> Dict[str, Any]:
         "is_funded": bool(m.is_funded),
         "expectations": m.expectations,
         "feedback": m.feedback,
+        "receipt_attachments": getattr(m, "receipt_attachments", None) or [],
         "revision_note": m.revision_note,
         "delivery_title": getattr(m, "delivery_title", None),
         "delivery_note": m.delivery_note,
@@ -1368,11 +1369,19 @@ def approve_milestone(
                 },
             )
 
+    if body.receipt_attachments:
+        from app.services.s3_service import owns_key
+        for k in body.receipt_attachments:
+            if not isinstance(k, str) or not owns_key(k, "milestone_delivery", str(current_user.id)):
+                raise HTTPException(status_code=400, detail={"error": "INVALID_ATTACHMENT",
+                                                             "message": "One of the photos or videos wasn't uploaded by you."})
+        milestone.receipt_attachments = list(body.receipt_attachments)
     _append_milestone_log(
         milestone,
         current_user.id,
         "approved",
-        {"checklist": body.checklist.model_dump() if body.checklist else None},
+        {"checklist": body.checklist.model_dump() if body.checklist else None,
+         "receipt_attachments": len(body.receipt_attachments or [])},
     )
     try:
         _release_milestone_escrow(db, tx, milestone, body.feedback)

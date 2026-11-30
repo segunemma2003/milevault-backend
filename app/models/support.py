@@ -32,3 +32,14 @@ class SupportReply(Base):
     author_role = Column(String(20), nullable=False, default="admin")   # admin | customer
     body = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class NewsletterSubscriber(Base):
+    """Emails from the "Stay updated" form on the landing page."""
+    __tablename__ = "newsletter_subscribers"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    email = Column(String(255), nullable=False, unique=True, index=True)
+    source = Column(String(50), default="landing")
+    unsubscribed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)

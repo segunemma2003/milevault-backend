@@ -404,3 +404,22 @@ def test_naira_deal_fees_and_limits_use_converted_usd_settings(db):
     with pytest.raises(HTTPException) as e:                        # ₦2,000,000 ≈ $1,333 > $1,000 limit
         deal(db, b, s, 2_000_000, currency="NGN")
     assert e.value.detail["error"] == "REPUTATION_AMOUNT_CAP" and "NGN" in e.value.detail["message"]
+
+
+def test_buyer_can_attach_photos_or_video_of_the_item_on_approval(db, monkeypatch):
+    from app.schemas.transaction import ApproveMilestoneBody, DeliverySubmit
+    import app.services.s3_service as s3
+    monkeypatch.setattr(s3, "owns_key", lambda key, folder, uid: key.startswith(f"{folder}/{uid}/"))
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, (m,) = deal(db, b, s, 50)
+    deposit(db, b, "USD", 50)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    T.start_milestone(tx.id, m.id, s, db)
+    T.submit_delivery(tx.id, m.id, DeliverySubmit(delivery_title="Phone", delivery_note="Sealed box, see video",
+                                                   delivery_attachments=[f"milestone_delivery/{s.id}/cond.mp4"]), s, db)
+    with pytest.raises(HTTPException) as e:          # someone else's file is refused
+        T.approve_milestone(tx.id, m.id, ApproveMilestoneBody(receipt_attachments=[f"milestone_delivery/{s.id}/x.mp4"]), b, db)
+    assert e.value.status_code == 400
+    T.approve_milestone(tx.id, m.id, ApproveMilestoneBody(receipt_attachments=[f"milestone_delivery/{b.id}/arrived.mp4"]), b, db)
+    db.refresh(m)
+    assert m.status == "completed" and m.receipt_attachments == [f"milestone_delivery/{b.id}/arrived.mp4"]

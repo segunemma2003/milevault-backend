@@ -147,3 +147,4 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS referral_enabled BOOLEAN 
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS referral_percent DOUBLE PRECISION DEFAULT 1.0;
 ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMP;
 ALTER TABLE direct_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMP;
+ALTER TABLE milestones ADD COLUMN IF NOT EXISTS receipt_attachments JSON;

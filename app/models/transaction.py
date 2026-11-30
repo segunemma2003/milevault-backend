@@ -87,6 +87,7 @@ class Milestone(Base):
     delivery_title = Column(String(300), nullable=True)
     delivery_note = Column(Text, nullable=True)         # seller's delivery description (required with proof)
     delivery_attachments = Column(JSON, default=list)   # file keys / URLs from upload flow
+    receipt_attachments = Column(JSON, default=list)    # buyer's photos/video of the item as received (on approval)
     delivery_external_links = Column(JSON, default=list)  # e.g. GitHub, Drive
     delivery_version_notes = Column(Text, nullable=True)
     invalid_delivery_reported = Column(Boolean, default=False)

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_admin, require_admin
-from app.models.support import SupportReply, SupportTicket
+from app.models.support import NewsletterSubscriber, SupportReply, SupportTicket
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -100,6 +100,31 @@ def submit_contact(payload: ContactRequest, background: BackgroundTasks, db: Ses
     background.add_task(_ack_customer, ticket.reference, ticket.name, ticket.email, ticket.subject)
     return {"message": f"Your message has been received (ref {ticket.reference}). We'll get back to you within one business day.",
             "reference": ticket.reference}
+
+
+class NewsletterRequest(BaseModel):
+    email: EmailStr
+    source: Optional[str] = Field("landing", max_length=50)
+
+
+@router.post("/newsletter/subscribe", status_code=200)
+def newsletter_subscribe(payload: NewsletterRequest, db: Session = Depends(get_db)):
+    """Landing-page newsletter. Idempotent: subscribing twice (or again after unsubscribing) is fine."""
+    email = payload.email.lower().strip()
+    row = db.query(NewsletterSubscriber).filter(NewsletterSubscriber.email == email).first()
+    if row:
+        row.unsubscribed_at = None
+    else:
+        db.add(NewsletterSubscriber(email=email, source=(payload.source or "landing")[:50]))
+    db.commit()
+    return {"message": "You're subscribed. Thanks for following Bondrova!"}
+
+
+@router.get("/admin/newsletter")
+def newsletter_list(db: Session = Depends(get_db), _: User = Depends(require_admin("support"))):
+    rows = (db.query(NewsletterSubscriber).filter(NewsletterSubscriber.unsubscribed_at.is_(None))
+            .order_by(NewsletterSubscriber.created_at.desc()).all())
+    return {"total": len(rows), "subscribers": [{"email": r.email, "source": r.source, "created_at": r.created_at} for r in rows]}
 
 
 # ─── Admin inbox ──────────────────────────────────────────────────────────────

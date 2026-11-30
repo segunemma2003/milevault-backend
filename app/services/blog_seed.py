@@ -393,16 +393,16 @@ A higher score also unlocks bigger deal limits. Join Bondrova and start building
     {
         "slug": "escrow-refund-policy",
         "title": "Bondrova Refund Policy: What Happens to Money in Escrow",
-        "excerpt": "Exactly when money held in escrow goes back to the buyer: deals not funded in time, cancellations both parties agree to, and disputes. Plus what can't be refunded once a milestone is released.",
+        "excerpt": "Exactly when money held in escrow goes back to the buyer: part-payments on deals not fully funded in time, cancellations both parties agree to, and disputes. Plus what can't be refunded once a milestone is released.",
         "content": """While money is in Bondrova escrow, it belongs to the deal, not to the buyer or the seller, until it's released. This policy explains exactly when it goes back to the buyer, and when it doesn't.
 
 ## 1. Before the deal is accepted
 
 Nothing has been paid into escrow yet, so there's nothing to refund. Whoever sent the invitation can withdraw it at any time before it's accepted.
 
-## 2. The deal isn't funded by the funding deadline
+## 2. No milestone is fully paid by the funding deadline
 
-After a deal is accepted, the buyer has a funding deadline. Both parties are reminded 3 days and 1 day before it. If no milestone has been fully paid into escrow by then, both parties are told and the buyer gets a grace period (3 days unless Bondrova sets otherwise), with a final reminder on its last day. If nothing is fully paid by the end of the grace period, the deal is cancelled automatically and any part-payment is returned to the buyer.
+This only matters if the buyer paid part of a milestone: if nothing was paid at all, there is nothing to refund and the deal is simply cancelled. After a deal is accepted, the buyer has a funding deadline. Both parties are reminded 3 days and 1 day before it. If no milestone has been fully paid into escrow by then, both parties are told and the buyer gets a grace period (3 days unless Bondrova sets otherwise), with a final reminder on its last day. If nothing is fully paid by the end of the grace period, the deal is cancelled automatically and any part-payment is returned to the buyer.
 
 ## 3. Both parties agree to cancel
 
@@ -472,7 +472,16 @@ def _refund_v1(cur: str) -> str:   # before withdrawals were free
 _OLD_FX = 'Deals on Bondrova use US dollars as the base, which keeps the price clear for both sides wherever they are. Each user can view amounts in their own currency, including Nigerian naira. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway.'
 _NEW_FX = "Agree the deal's currency up front: US dollars are common for cross-border trade, but you can price a deal in naira or any currency Bondrova supports. Each side can pay from, and withdraw to, their own currency, converted at Bondrova's published rate, and see every amount in their own currency. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway."
 
-PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2, _refund_v3],
+_OLD_FUNDING_H = "## 2. The deal isn't funded by the funding deadline\n\nAfter a deal is accepted, the buyer has a funding deadline."
+_NEW_FUNDING_H = '## 2. No milestone is fully paid by the funding deadline\n\nThis only matters if the buyer paid part of a milestone: if nothing was paid at all, there is nothing to refund and the deal is simply cancelled. After a deal is accepted, the buyer has a funding deadline.'
+
+
+def _refund_v4(cur: str) -> str:   # before the funding-deadline section was reworded (part-payments only)
+    return cur.replace(_NEW_FUNDING_H, _OLD_FUNDING_H)
+
+
+PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v4] + [(lambda f: (lambda cur: f(_refund_v4(cur))))(f)
+                                                          for f in (_refund_v1, _refund_v2, _refund_v3)],
                     "escrow-for-international-trade": [lambda cur: cur.replace(_NEW_FX, _OLD_FX)]}
 
 

@@ -43,6 +43,8 @@ class BuyerChecklist(BaseModel):
 class ApproveMilestoneBody(BaseModel):
     feedback: Optional[str] = None
     checklist: Optional[BuyerChecklist] = None
+    # Buyer's photos/video of the item as received (uploaded to the "delivery" folder), kept on the milestone.
+    receipt_attachments: List[str] = Field(default_factory=list, max_length=10)
 
 
 class InvalidDeliveryReport(BaseModel):
