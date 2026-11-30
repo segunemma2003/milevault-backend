@@ -73,11 +73,25 @@ def deal_fee(db: Session, amount, currency: str = "USD") -> Decimal:
     return _money(min(fee, _d(amount)))
 
 
-def allocate_deal_fees(db: Session, tx, milestones: list) -> None:
-    """Split the deal's fee across its milestones (by amount) and between buyer and seller."""
+def chosen_shares(payer: str | None, buyer_share=None) -> tuple[Decimal, Decimal] | None:
+    """(buyer %, seller %) for a payer chosen on the deal; None → use the admin default."""
+    if payer == "buyer":
+        return Decimal(100), Decimal(0)
+    if payer == "seller":
+        return Decimal(0), Decimal(100)
+    if payer == "split":
+        b = _d(50 if buyer_share is None else buyer_share).quantize(Decimal("0.01"))
+        b = max(Decimal(0), min(Decimal(100), b))
+        return b, Decimal(100) - b
+    return None
+
+
+def allocate_deal_fees(db: Session, tx, milestones: list, payer: str | None = None, buyer_share=None) -> None:
+    """Split the deal's fee across its milestones (by amount) and between buyer and seller.
+    `payer` is what the deal creator chose (buyer | seller | split + buyer_share %); otherwise the admin default."""
     total = _d(tx.amount)
     fee = deal_fee(db, total, tx.currency or "USD")
-    b_pct, s_pct = payer_shares(db)
+    b_pct, s_pct = chosen_shares(payer, buyer_share) or payer_shares(db)
     tx.service_fee_payment = "buyer" if s_pct == 0 else "seller" if b_pct == 0 else "split"
     tx.buyer_fee_ratio, tx.seller_fee_ratio = float(b_pct), float(s_pct)
     left = fee

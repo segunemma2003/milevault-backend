@@ -93,6 +93,8 @@ def build_terms(db: Session, tx: Transaction) -> dict:
             for m in _milestones(db, tx)
         ],
         "fee_paid_by": tx.service_fee_payment or "buyer",
+        # Only on split deals, so contracts already signed on buyer/seller deals keep the same terms hash.
+        **({"fee_buyer_share": round(float(tx.buyer_fee_ratio or 0), 2)} if tx.service_fee_payment == "split" else {}),
         "review_days": get_auto_release_days(db),
         "funding_deadline_days": get_funding_deadline_days(db),
         "funding_grace_days": get_funding_grace_days(db),
@@ -226,8 +228,9 @@ def render_contract(db: Session, c: DealContract) -> str:
         + (f"<div class='muted'>Acceptance: {_e(m['expectations'])}</div>" if m["expectations"] else "")
         + f"</td><td>{_e(m['due_date'] or '—')}</td><td class='num'>{_money(cur, m['amount'])}</td></tr>"
         for i, m in enumerate(t["milestones"], 1))
-    payer = {"buyer": "the Buyer", "seller": "the Seller", "split": "both parties in the agreed split"}.get(
-        t["fee_paid_by"], "the Buyer")
+    split = (f"both parties: the Buyer {t['fee_buyer_share']:g}% and the Seller {100 - t['fee_buyer_share']:g}%"
+             if "fee_buyer_share" in t else "both parties in the agreed split")
+    payer = {"buyer": "the Buyer", "seller": "the Seller", "split": split}.get(t["fee_paid_by"], "the Buyer")
     df = t.get("dispute_fee") or {}
     dispute_fee = " + ".join(x for x in (
         _money("USD", df["fixed"]) if df.get("fixed") else "", f"{df['percent']:g}% of the disputed amount" if df.get("percent") else "") if x) or "no fee"

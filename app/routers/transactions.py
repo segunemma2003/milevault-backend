@@ -280,9 +280,6 @@ def create_transaction(
         initiated_by_user_id=current_user.id,
         counterparty_email=raw_email or None,
         expected_completion_date=payload.expected_completion_date,
-        service_fee_payment=payload.service_fee_payment,
-        buyer_fee_ratio=payload.buyer_fee_ratio,
-        seller_fee_ratio=payload.seller_fee_ratio,
         notes=payload.notes,
         supporting_url=payload.supporting_url,
         status="pending_approval",
@@ -317,9 +314,10 @@ def create_transaction(
         db.add(milestone)
         created_ms.append(milestone)
 
-    # The escrow fee (rate and who pays) is set by admin/finance and locked on the deal now.
+    # The escrow fee rate is set by admin/finance; who pays it is the creator's choice (buyer, seller, or a
+    # split), defaulting to the admin setting. The invitee sees it before accepting. Locked on the deal now.
     from app.services import fees
-    fees.allocate_deal_fees(db, tx, created_ms)
+    fees.allocate_deal_fees(db, tx, created_ms, payer=payload.service_fee_payment, buyer_share=payload.buyer_fee_ratio)
 
     db.commit()
     db.refresh(tx)

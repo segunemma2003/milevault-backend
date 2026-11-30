@@ -6,7 +6,7 @@ Covers: currencies, exchange rates, payment gateways, agent approval, refunds, t
 from datetime import datetime, timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.database import get_db
 from app.dependencies import get_current_admin, require_admin
 from app.models.user import User
@@ -449,7 +449,7 @@ def update_gateway(
 
 @router.get("/agents/pending", summary="List pending agent applications")
 def list_pending_agents(db: Session = Depends(get_db), _: User = Depends(require_admin("support"))):
-    agents = db.query(Agent).filter(Agent.status == AgentStatus.pending).all()
+    agents = db.query(Agent).options(joinedload(Agent.user)).filter(Agent.status == AgentStatus.pending).all()
     return [
         {
             "id": str(a.id),
@@ -569,7 +569,7 @@ def list_refunds(
     q = db.query(Refund)
     if status_filter:
         q = q.filter(Refund.status == status_filter)
-    refunds = q.order_by(Refund.created_at.desc()).all()
+    refunds = q.options(joinedload(Refund.recipient)).order_by(Refund.created_at.desc()).all()
     return [
         {
             "id": str(r.id),
@@ -901,7 +901,8 @@ def list_all_transactions(
     if status_filter:
         q = q.filter(Transaction.status == status_filter)
     total = q.count()
-    txns = q.order_by(Transaction.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
+    txns = (q.options(joinedload(Transaction.buyer), joinedload(Transaction.seller))
+            .order_by(Transaction.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all())
     return {
         "total": total,
         "page": page,
@@ -983,7 +984,8 @@ def admin_list_disputes(
     if status_filter:
         q = q.filter(Dispute.status == status_filter)
     total = q.count()
-    disputes = q.order_by(Dispute.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
+    disputes = (q.options(joinedload(Dispute.raised_by_user), joinedload(Dispute.transaction), selectinload(Dispute.documents))
+                .order_by(Dispute.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all())
 
     result = []
     for d in disputes:
@@ -1439,9 +1441,10 @@ def list_withdrawals(
     if status and status != "all":
         q = q.filter(WalletTransaction.status == status)
     txns = q.order_by(WalletTransaction.created_at.desc()).limit(200).all()
+    users = {u.id: u for u in db.query(User).filter(User.id.in_({t.user_id for t in txns})).all()} if txns else {}
     result = []
     for t in txns:
-        u = db.query(User).filter(User.id == t.user_id).first()
+        u = users.get(t.user_id)
         result.append({
             "id": str(t.id),
             "user_id": str(t.user_id),
@@ -1775,11 +1778,14 @@ def list_all_agent_requests(
     q = db.query(AgentRequest)
     if status_filter:
         q = q.filter(AgentRequest.status == status_filter)
-    reqs = q.order_by(AgentRequest.created_at.desc()).limit(200).all()
+    reqs = (q.options(selectinload(AgentRequest.agent).selectinload(Agent.user))
+            .order_by(AgentRequest.created_at.desc()).limit(200).all())
+    txs = {t.id: t for t in db.query(Transaction).filter(Transaction.id.in_({str(x.transaction_id) for x in reqs})).all()} if reqs else {}
+    buyers = {u.id: u for u in db.query(User).filter(User.id.in_({str(x.buyer_id) for x in reqs})).all()} if reqs else {}
     result = []
     for r in reqs:
-        tx = db.query(Transaction).filter(Transaction.id == str(r.transaction_id)).first()
-        buyer = db.query(User).filter(User.id == str(r.buyer_id)).first()
+        tx = txs.get(str(r.transaction_id))
+        buyer = buyers.get(str(r.buyer_id))
         result.append({
             "id": str(r.id),
             "transaction_id": str(r.transaction_id),
@@ -1887,7 +1893,8 @@ def list_agent_earnings(
     q = db.query(AgentEarning)
     if status_filter:
         q = q.filter(AgentEarning.status == status_filter)
-    earnings = q.order_by(AgentEarning.created_at.desc()).limit(200).all()
+    earnings = (q.options(selectinload(AgentEarning.agent).selectinload(Agent.user))
+                .order_by(AgentEarning.created_at.desc()).limit(200).all())
     result = []
     for e in earnings:
         agent_user = e.agent.user if e.agent else None
@@ -1965,7 +1972,7 @@ def list_agent_subscriptions(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin("view")),
 ):
-    subs = db.query(AgentSubscription).filter(
+    subs = db.query(AgentSubscription).options(selectinload(AgentSubscription.agent).selectinload(Agent.user)).filter(
         AgentSubscription.is_active == True
     ).order_by(AgentSubscription.expires_at.desc()).all()
     return [

@@ -309,6 +309,44 @@ You don't need a code. The seller marks the milestone delivered, and the buyer a
 Handover codes are available on every funded milestone. Start a deal and try it on your next in-person trade.""",
     },
     {
+        "slug": "courier-delivery-and-tracking-inside-your-escrow-deal",
+        "title": "Book a Courier and Track Delivery Inside Your Escrow Deal",
+        "excerpt": "Sending goods to the buyer? Book a same-day, next-day, nationwide or international courier from the deal page, track it live, and the milestone is marked delivered the moment the courier drops it off.",
+        "content": """Escrow protects the money. But with physical goods, the hard part is often the delivery in between: who books the rider, who pays, and how does the buyer know it's on the way? On Bondrova you can do all of it from the deal itself. It's optional: use your own courier if you prefer.
+
+## How it works
+
+1. Open the deal and go to **Delivery**. Either party can book once the other party has joined the deal.
+2. Enter the pickup and delivery addresses and what's being sent (item type, weight, value and size).
+3. Bondrova shows live prices from couriers that can take the parcel. Filter by **same day**, **next day** or all options, including nationwide and international.
+4. Choose a courier and who pays for delivery: the buyer or the seller. The one paying confirms, and it's paid from their Bondrova wallet.
+5. The booking is made and tracking appears on the deal page for both of you, with each step: confirmed, picked up, in transit, delivered.
+
+## Delivered means delivered
+
+When the courier delivers to the buyer, Bondrova marks the milestone as delivered automatically and the buyer's review period starts. The buyer checks the goods and approves, asks for changes or opens a dispute, exactly as with any delivery. No more "I've sent it" with nothing to show.
+
+## Returns too
+
+Something wrong with the item? A return from the buyer back to the seller can be booked the same way and tracked on the same deal.
+
+## About same-day delivery
+
+Same-day riders usually need to be booked early in the day, mostly cover the same city, and don't all run every day (often not on Sundays or public holidays). If there's no same-day option for your route, try an earlier pickup date or pick next-day or standard delivery.
+
+## What it costs
+
+The price you see is the courier's price plus Bondrova's delivery service fee, shown before you pay. Delivery is paid separately from the escrow. If the booking fails, or it's cancelled before the parcel is picked up, the delivery payment goes back to the wallet. Once the parcel has been picked up, delivery fees aren't refundable.
+
+## Why book through the deal
+
+• Both sides see the same tracking, so there's no argument about where the parcel is.
+• The delivery record (courier, tracking number, dates) stays on the deal, which helps if there's ever a dispute.
+• The seller is paid faster, because the buyer's review period starts as soon as the courier delivers.
+
+Open a deal and look for the Delivery card to book your first courier.""",
+    },
+    {
         "slug": "trust-score-know-who-you-are-dealing-with",
         "title": "The Bondrova Trust Score: Know Who You're Dealing With",
         "excerpt": "Every buyer and seller has a Trust Score from 300 to 850, like a credit score, built from completed deals, reliability, disputes, reviews and verification. See it before you deal with anyone.",

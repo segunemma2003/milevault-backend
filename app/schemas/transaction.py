@@ -101,9 +101,10 @@ class TransactionCreate(BaseModel):
     currency: str = "USD"
     type: str = "one_time"
     expected_completion_date: Optional[datetime] = None
-    service_fee_payment: str = "buyer"
-    buyer_fee_ratio: float = 100.0
-    seller_fee_ratio: float = 0.0
+    # Who pays Bondrova's escrow fee on this deal. Left out → the admin's default (Fees & Settings).
+    service_fee_payment: Optional[Literal["buyer", "seller", "split"]] = None
+    buyer_fee_ratio: Optional[float] = None       # buyer's % of the fee when split (0–100); seller pays the rest
+    seller_fee_ratio: Optional[float] = None      # ignored: always 100 − buyer_fee_ratio
     notes: Optional[str] = None
     counterparty_email: Optional[str] = None
     supporting_url: Optional[str] = None

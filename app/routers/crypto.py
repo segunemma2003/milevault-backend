@@ -279,9 +279,10 @@ def admin_list_pending_deposits(
         q = q.filter(CryptoPendingDeposit.status.in_(["detected", "confirmed"]))
     rows = q.order_by(CryptoPendingDeposit.detected_at.desc()).all()
 
+    _users = {u.id: u for u in db.query(User).filter(User.id.in_({r.user_id for r in rows if r.user_id})).all()} if rows else {}
     results = []
     for r in rows:
-        user = db.query(User).filter(User.id == r.user_id).first() if r.user_id else None
+        user = _users.get(r.user_id) if r.user_id else None
         results.append({
             "id": r.id,
             "network": r.network,
@@ -415,9 +416,10 @@ def admin_list_crypto_withdrawals(
         q = q.filter(WalletTransaction.status == "pending")
     rows = q.order_by(WalletTransaction.created_at.desc()).all()
 
+    _users = {u.id: u for u in db.query(User).filter(User.id.in_({r.user_id for r in rows})).all()} if rows else {}
     results = []
     for r in rows:
-        user = db.query(User).filter(User.id == r.user_id).first()
+        user = _users.get(r.user_id)
         crypto_addr = db.query(UserCryptoAddress).filter(
             UserCryptoAddress.user_id == r.user_id,
             UserCryptoAddress.network == (r.method or "").replace("crypto_", ""),
