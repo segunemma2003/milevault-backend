@@ -58,3 +58,39 @@ def test_pairs_without_a_direct_rate_go_through_usd(db):
     _rate(db, "USD", "NGN", 1500)
     q = W.convert_quote("GBP", "NGN", 2, u, db)
     assert q["rate"] == pytest.approx(1875) and q["converted_amount"] == 3750
+
+
+def _bank(db, u):
+    from datetime import datetime, timedelta
+    from app.models.payments import PayoutDestination
+    d = PayoutDestination(user_id=u.id, kind="bank", currency="NGN", bank_name="Test Bank", account_number="0123456789",
+                          account_name="U X", status="confirmed", usable_from=datetime.utcnow() - timedelta(days=1))
+    db.add(d); db.commit()
+    return d
+
+
+def test_withdraw_from_usd_balance_to_naira_bank_converts_at_the_rate(db, monkeypatch):
+    import app.routers.wallet as Wm
+    from app.routers import payments as P
+    monkeypatch.setattr(Wm, "check_withdrawal_allowed", lambda *a, **k: None)
+    u = mk(db, "u@x.com")
+    deposit(db, u, "USD", 50)
+    d = _bank(db, u)
+    q = W.convert_quote("USD", "NGN", 20, u, db)
+    out = P.withdraw(P.WithdrawToDestinationRequest(destination_id=d.id, amount=20, from_currency="USD",
+                                                    expected_rate=q["rate"]), u, db)
+    assert out["currency"] == "NGN" and out["amount"] == q["converted_amount"] and out["converted"]["from"] == "USD"
+    assert avail(db, u, "USD")[0] == Decimal("30") and avail(db, u, "NGN")[0] == Decimal("0")   # all of it is pending payout
+
+
+def test_failed_withdrawal_does_not_leave_a_conversion_behind(db, monkeypatch):
+    import app.routers.wallet as Wm
+    from app.routers import payments as P
+    monkeypatch.setattr(Wm, "check_withdrawal_allowed", lambda *a, **k: None)
+    u = mk(db, "u@x.com")
+    deposit(db, u, "USD", 50)
+    d = _bank(db, u)
+    d.status = "pending_confirmation"; db.commit()                     # destination not confirmed → withdrawal refused
+    with pytest.raises(HTTPException):
+        P.withdraw(P.WithdrawToDestinationRequest(destination_id=d.id, amount=20, from_currency="USD"), u, db)
+    assert avail(db, u, "USD")[0] == Decimal("50") and avail(db, u, "NGN")[0] == Decimal("0")

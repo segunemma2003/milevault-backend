@@ -129,7 +129,7 @@ Each milestone is paid into escrow before that stage starts and released separat
 
 ## Currencies
 
-Deals on Bondrova use US dollars as the base, which keeps the price clear for both sides wherever they are. Each user can view amounts in their own currency, including Nigerian naira. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway.
+Agree the deal's currency up front: US dollars are common for cross-border trade, but you can price a deal in naira or any currency Bondrova supports. Each side can pay from, and withdraw to, their own currency, converted at Bondrova's published rate, and see every amount in their own currency. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway.
 
 ## A written agreement both sides sign
 
@@ -431,7 +431,11 @@ def _refund_v1(cur: str) -> str:   # before withdrawals were free
         "• Charges from payment providers for card or bank deposits.\n• Withdrawal fees.\n• Dispute fees.")
 
 
-PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2, _refund_v3]}
+_OLD_FX = 'Deals on Bondrova use US dollars as the base, which keeps the price clear for both sides wherever they are. Each user can view amounts in their own currency, including Nigerian naira. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway.'
+_NEW_FX = "Agree the deal's currency up front: US dollars are common for cross-border trade, but you can price a deal in naira or any currency Bondrova supports. Each side can pay from, and withdraw to, their own currency, converted at Bondrova's published rate, and see every amount in their own currency. Funding and withdrawals go through licensed payment providers; Bondrova is an escrow service, not a payment gateway."
+
+PREVIOUS_CONTENT = {"escrow-refund-policy": [_refund_v1, _refund_v2, _refund_v3],
+                    "escrow-for-international-trade": [lambda cur: cur.replace(_NEW_FX, _OLD_FX)]}
 
 
 def seed_blog_posts() -> None:

@@ -278,8 +278,10 @@ def remove(destination_id: str, current_user: User = Depends(get_current_user), 
 
 class WithdrawToDestinationRequest(BaseModel):
     destination_id: str
-    amount: float
+    amount: float                         # in from_currency (or the destination's currency when not given)
     otp_code: Optional[str] = None
+    from_currency: Optional[str] = None   # pay out of another balance, converted at Bondrova's rate
+    expected_rate: Optional[float] = None
 
 
 @router.post("/withdraw")
@@ -287,12 +289,45 @@ def withdraw(body: WithdrawToDestinationRequest, current_user: User = Depends(ge
              db: Session = Depends(get_db)):
     from app.routers.wallet import check_withdrawal_allowed
     check_withdrawal_allowed(db, current_user, body.otp_code)
+    amount, converted = body.amount, None
+    from app.models.payments import PayoutDestination
+    dest = db.query(PayoutDestination).filter_by(id=body.destination_id, user_id=current_user.id).first()
+    src = (body.from_currency or "").upper()
+    if dest and src and src != (dest.currency or "").upper():
+        # Convert from the chosen balance into the payout currency first — same transaction as the
+        # withdrawal, so if the withdrawal can't be created nothing is converted either.
+        from app.routers.wallet import _get_exchange_rate
+        from app.services import ledger
+        to = dest.currency.upper()
+        rate = _get_exchange_rate(db, src, to)
+        if body.expected_rate and abs(rate - body.expected_rate) > max(1e-8, abs(body.expected_rate) * 1e-6):
+            raise HTTPException(status_code=409, detail={"error": "RATE_CHANGED", "rate": rate,
+                                "message": f"The rate just changed to 1 {src} = {rate:,.6g} {to}. Check the amount and confirm again."})
+        out = ledger.quantize(ledger.to_decimal(body.amount) * ledger.to_decimal(rate), to, db)
+        if out <= 0:
+            raise HTTPException(status_code=422, detail={"error": "INVALID_AMOUNT", "message": "Amount is too small to convert."})
+        try:
+            ledger.debit(db, user_id=current_user.id, currency=src, amount=body.amount, from_bucket="available",
+                         reference_type="fx_convert", description=f"Convert {src} → {to} @ {rate} for withdrawal")
+        except ledger.InsufficientFunds as e:
+            db.rollback()
+            raise HTTPException(status_code=422, detail={"error": "INSUFFICIENT_BALANCE",
+                                "message": f"Your {src} balance ({float(e.have):,.2f}) is less than {body.amount:,.2f}."})
+        ledger.credit(db, user_id=current_user.id, currency=to, amount=out, to_bucket="available",
+                      reference_type="fx_convert", description=f"Convert {src} → {to} @ {rate} for withdrawal")
+        from app.models.wallet import WalletTransaction
+        db.add(WalletTransaction(user_id=current_user.id, type="conversion", amount=float(body.amount), currency=src,
+                                 status="completed",
+                                 description=f"Converted {src} {float(body.amount):,.2f} → {to} {float(out):,.2f} @ {rate} to withdraw"))
+        amount, converted = float(out), {"from": src, "amount": float(body.amount), "to": to, "converted": float(out), "rate": rate}
     try:
-        txn = payment_flows.create_withdrawal(db, current_user, destination_id=body.destination_id, amount=body.amount)
+        txn = payment_flows.create_withdrawal(db, current_user, destination_id=body.destination_id, amount=amount)
     except FlowError as e:
+        db.rollback()
         _raise(e)
     db.refresh(txn)
     return {
+        "converted": converted,
         "id": txn.id, "status": txn.status, "amount": txn.amount, "currency": txn.currency,
         "message": ("Your withdrawal is on its way." if txn.status == "processing"
                     else "Withdrawal requested. It will be reviewed and sent shortly."),

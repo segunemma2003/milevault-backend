@@ -58,6 +58,9 @@ def create_dispute(
     from app.services import fees, ledger as _ledger
     disputed = float(milestone.amount) if milestone else float(tx.amount)
     fee_cur = (fees.platform_settings(db).fee_currency or "USD").upper()
+    if (tx.currency or "USD").upper() != fee_cur:   # the dispute fee is set in fee_currency (USD)
+        from app.routers.transactions import _mid_rate
+        disputed = disputed * _mid_rate(db, tx.currency.upper(), fee_cur)
     dispute_fee = fees.dispute_fee(db, disputed)
 
     dispute = Dispute(

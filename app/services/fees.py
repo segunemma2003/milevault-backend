@@ -54,23 +54,29 @@ def payer_shares(db: Session) -> tuple[Decimal, Decimal]:
     return Decimal(100), Decimal(0)
 
 
-def deal_fee(db: Session, amount_usd) -> Decimal:
+def deal_fee(db: Session, amount, currency: str = "USD") -> Decimal:
+    """Escrow fee in the deal's currency. The min/max fee are set in fee_currency (USD) and converted."""
     s = platform_settings(db)
     pct = _d(s.escrow_fee_percent)
-    if pct <= 0 or _d(amount_usd) <= 0:
+    if pct <= 0 or _d(amount) <= 0:
         return Decimal(0)
-    fee = _d(amount_usd) * pct / 100
+    fee = _d(amount) * pct / 100
+    fee_cur, cur = (s.fee_currency or "USD").upper(), (currency or "USD").upper()
+    rate = Decimal(1)
+    if (s.min_fee_amount or s.max_fee_amount) and fee_cur != cur:
+        from app.routers.transactions import _mid_rate
+        rate = _d(_mid_rate(db, fee_cur, cur))
     if s.min_fee_amount:
-        fee = max(fee, _d(s.min_fee_amount))
+        fee = max(fee, _d(s.min_fee_amount) * rate)
     if s.max_fee_amount:
-        fee = min(fee, _d(s.max_fee_amount))
-    return _money(min(fee, _d(amount_usd)))
+        fee = min(fee, _d(s.max_fee_amount) * rate)
+    return _money(min(fee, _d(amount)))
 
 
 def allocate_deal_fees(db: Session, tx, milestones: list) -> None:
     """Split the deal's fee across its milestones (by amount) and between buyer and seller."""
     total = _d(tx.amount)
-    fee = deal_fee(db, total)
+    fee = deal_fee(db, total, tx.currency or "USD")
     b_pct, s_pct = payer_shares(db)
     tx.service_fee_payment = "buyer" if s_pct == 0 else "seller" if b_pct == 0 else "split"
     tx.buyer_fee_ratio, tx.seller_fee_ratio = float(b_pct), float(s_pct)

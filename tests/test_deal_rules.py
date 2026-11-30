@@ -96,10 +96,21 @@ def test_deal_without_milestones_is_one_full_payment(db):
     assert tx.status == "completed" and avail(db, s, "USD")[0] == Decimal("20")
 
 
-def test_deal_entered_in_naira_is_stored_in_usd(db):
+def test_deal_in_naira_stays_in_naira_end_to_end(db):
     b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
-    tx, ms = deal(db, b, s, 30000, currency="NGN")   # ₦30,000 at 1,500 = $20
-    assert tx.currency == "USD" and tx.amount == 20.0 and ms[0].amount == 20.0 and ms[0].currency == "USD"
+    tx, ms = deal(db, b, s, 30000, currency="NGN")
+    assert tx.currency == "NGN" and tx.amount == 30000 and ms[0].amount == 30000 and ms[0].currency == "NGN"
+    deposit(db, b, "NGN", 30000)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)
+    T._release_milestone_escrow(db, tx, ms[0]); db.commit()
+    assert avail(db, s, "NGN")[0] == Decimal("30000")      # seller is paid in naira
+
+
+def test_unsupported_deal_currency_is_refused(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    with pytest.raises(HTTPException) as e:
+        deal(db, b, s, 100, currency="XYZ")
+    assert e.value.detail["error"] == "CURRENCY_NOT_SUPPORTED"
 
 
 def test_milestones_must_add_up(db):
@@ -376,3 +387,20 @@ def test_single_payment_deal_has_only_the_deal_rating(db):
     T._release_milestone_escrow(db, tx, db.get(Milestone, m.id)); db.commit()
     r = T.deal_reviews(tx.id, b, db)
     assert r["can_review_milestones"] == [] and r["can_review"] is True
+
+
+def test_naira_deal_fees_and_limits_use_converted_usd_settings(db):
+    from app.models.currency import PlatformSettings
+    from app.services import fees
+    ps = db.get(PlatformSettings, "default") or PlatformSettings(id="default")
+    ps.escrow_fee_percent, ps.min_fee_amount, ps.max_fee_amount, ps.fee_currency = 2.5, 2.0, None, "USD"
+    ps.max_transaction_amount = 1000          # USD
+    db.add(ps); db.commit()
+    # min fee $2 = ₦3,000 at 1,500; 2.5% of ₦60,000 = ₦1,500 → the minimum applies
+    assert fees.deal_fee(db, 60000, "NGN") == Decimal("3000")
+    assert fees.deal_fee(db, 60000, "USD") == Decimal("1500")      # same number in USD: percentage applies
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    b.trust_score = s.trust_score = 800; db.commit()
+    with pytest.raises(HTTPException) as e:                        # ₦2,000,000 ≈ $1,333 > $1,000 limit
+        deal(db, b, s, 2_000_000, currency="NGN")
+    assert e.value.detail["error"] == "REPUTATION_AMOUNT_CAP" and "NGN" in e.value.detail["message"]

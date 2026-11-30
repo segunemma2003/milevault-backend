@@ -235,43 +235,45 @@ def create_transaction(
         raise HTTPException(status_code=500, detail="Buyer record missing")
     from app.services.reputation_limits import max_deal_amount_for_parties
 
-    deal_cap = max_deal_amount_for_parties(db, buyer_user, seller_user)
-    if float(payload.amount) > deal_cap:
+    # The deal is priced, escrowed and released in the currency the creator chose (by default the
+    # currency in their Settings). Limits and fees set in USD are converted at today's rate.
+    deal_cur = (payload.currency or "USD").upper()
+    from app.models.currency import Currency as _Cur
+    if not db.query(_Cur.id).filter(_Cur.code == deal_cur, _Cur.is_active.is_(True)).first():
+        raise HTTPException(status_code=422, detail={"error": "CURRENCY_NOT_SUPPORTED",
+                            "message": f"{deal_cur} isn't a currency Bondrova supports right now."})
+    to_usd = 1.0 if deal_cur == "USD" else _mid_rate(db, deal_cur, "USD")
+    deal_amount = round(float(payload.amount), 2)
+    if deal_amount <= 0:
+        raise HTTPException(status_code=422, detail={"error": "INVALID_AMOUNT", "message": "Deal amount must be more than zero."})
+
+    deal_cap = max_deal_amount_for_parties(db, buyer_user, seller_user)   # in USD
+    if deal_amount * to_usd > deal_cap:
+        cap_local = deal_cap / to_usd if to_usd else deal_cap
         raise HTTPException(
             status_code=422,
             detail={
                 "error": "REPUTATION_AMOUNT_CAP",
                 "message": (
-                    f"This deal amount exceeds the current limit ({deal_cap:,.2f}) based on the buyer/seller "
+                    f"This deal amount exceeds the current limit ({deal_cur} {cap_local:,.2f}) based on the buyer/seller "
                     "trust profile (ratings, dispute rate) and platform settings."
                 ),
-                "max_amount": deal_cap,
+                "max_amount": round(cap_local, 2),
             },
         )
-
-    # Every deal is priced in USD (the platform base). A deal entered in another currency is
-    # converted once, at today's rate, and that rate is locked on the deal for the record.
-    entered_cur = (payload.currency or "USD").upper()
-    to_usd = 1.0
-    if entered_cur != "USD":
-        from app.routers.wallet import _get_exchange_rate
-        to_usd = _mid_rate(db, entered_cur, "USD")
-    deal_amount = round(float(payload.amount) * to_usd, 2)
-    if deal_amount <= 0:
-        raise HTTPException(status_code=422, detail={"error": "INVALID_AMOUNT", "message": "Deal amount must be more than zero."})
     ms_in = list(payload.milestones or [])
     if ms_in:
-        ms_total = round(sum(float(m.amount) * to_usd for m in ms_in), 2)
+        ms_total = round(sum(float(m.amount) for m in ms_in), 2)
         if abs(ms_total - deal_amount) > 0.01:
             raise HTTPException(status_code=422, detail={
                 "error": "MILESTONES_DONT_ADD_UP",
-                "message": f"Milestones add up to {ms_total:,.2f} but the deal is {deal_amount:,.2f} USD."})
+                "message": f"Milestones add up to {ms_total:,.2f} but the deal is {deal_cur} {deal_amount:,.2f}."})
 
     tx = Transaction(
         title=payload.title,
         description=payload.description,
         amount=deal_amount,
-        currency="USD",
+        currency=deal_cur,
         type="milestone" if len(ms_in) > 1 else "one_time",
         buyer_id=buyer_id,
         seller_id=seller_id,
@@ -289,23 +291,23 @@ def create_transaction(
     db.add(tx)
     db.flush()
 
-    tx.locked_exchange_rate = to_usd
-    tx.locked_rate_from = entered_cur
+    tx.locked_exchange_rate = to_usd          # deal currency → USD on the day it was created (for reporting)
+    tx.locked_rate_from = deal_cur
     tx.locked_rate_to = "USD"
 
     created_ms = []
     if not ms_in:
         # A deal without milestones is one payment, released in full when the buyer approves.
         created_ms.append(Milestone(transaction_id=tx.id, title="Full payment", description=payload.description,
-                                    amount=deal_amount, currency="USD", due_date=payload.expected_completion_date))
+                                    amount=deal_amount, currency=deal_cur, due_date=payload.expected_completion_date))
         db.add(created_ms[-1])
     for m in ms_in:
         milestone = Milestone(
             transaction_id=tx.id,
             title=m.title,
             description=m.description,
-            amount=round(float(m.amount) * to_usd, 2),
-            currency="USD",
+            amount=round(float(m.amount), 2),
+            currency=deal_cur,
             due_date=m.due_date,
             expectations=m.expectations,
             percentage_of_total=m.percentage_of_total,
