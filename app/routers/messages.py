@@ -3,6 +3,7 @@ Transaction chat and DMs.
 
 Transaction messages are append-only (POST only): no edit endpoint — preserves dispute audit integrity.
 """
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
@@ -59,6 +60,8 @@ def msg_to_dict(m: ChatMessage) -> dict:
         "message": m.message,
         "attachments": attachments_view(m.attachments),
         "created_at": m.created_at,
+        "read_at": m.read_at,
+        "status": "seen" if m.read_at else "sent",
     }
 
 
@@ -83,6 +86,8 @@ def direct_msg_to_dict(m: DirectMessage) -> dict:
         } if m.recipient else None,
         "message": m.message,
         "is_read": m.is_read,
+        "read_at": m.read_at,
+        "status": "seen" if m.is_read else "sent",
         "created_at": m.created_at,
     }
 
@@ -144,6 +149,50 @@ def send_chat_message(
     return msg_to_dict(msg)
 
 
+@router.post("/transactions/{transaction_id}/messages/read")
+def mark_chat_read(
+    transaction_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The viewer has seen the deal chat: the other party's messages turn to "seen" (✓✓) for their sender."""
+    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="Deal not found")
+    if tx.buyer_id != current_user.id and tx.seller_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    now = datetime.utcnow()
+    n = (db.query(ChatMessage)
+         .filter(ChatMessage.transaction_id == transaction_id, ChatMessage.sender_id != current_user.id,
+                 ChatMessage.read_at.is_(None))
+         .update({ChatMessage.read_at: now}, synchronize_session=False))
+    db.commit()
+    if n:
+        from app.websocket.manager import publish_channel_event
+        publish_channel_event(f"transaction:{transaction_id}",
+                              {"event": "messages_read", "data": {"reader_id": str(current_user.id), "read_at": now.isoformat()}})
+    return {"marked": n}
+
+
+@router.post("/messages/read-thread/{other_user_id}")
+def mark_thread_read(
+    other_user_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mark every direct message from `other_user_id` to me as seen, and tell them (✓✓)."""
+    now = datetime.utcnow()
+    n = (db.query(DirectMessage)
+         .filter(DirectMessage.sender_id == other_user_id, DirectMessage.recipient_id == current_user.id,
+                 DirectMessage.is_read.is_(False) | DirectMessage.is_read.is_(None))
+         .update({DirectMessage.is_read: True, DirectMessage.read_at: now}, synchronize_session=False))
+    db.commit()
+    if n:
+        from app.websocket.manager import publish_user_event
+        publish_user_event(str(other_user_id), {"type": "direct_read", "reader_id": str(current_user.id), "read_at": now.isoformat()})
+    return {"marked": n}
+
+
 @router.get("/messages")
 def get_direct_messages(
     current_user: User = Depends(get_current_user),
@@ -193,5 +242,6 @@ def mark_message_read(
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
     msg.is_read = True
+    msg.read_at = msg.read_at or datetime.utcnow()
     db.commit()
     return {"message": "Marked as read"}

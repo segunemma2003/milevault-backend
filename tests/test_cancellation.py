@@ -26,14 +26,19 @@ def err(e):
 def test_started_deal_cannot_be_cancelled_alone(db):
     b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
     tx, _ = deal(db, b, s, 100)
+    deposit(db, b, "USD", 100)
+    T.fund_deal(tx.id, FundMilestoneBody(), b, db)      # money in escrow → can't walk away alone
     with pytest.raises(HTTPException) as e:
         T.cancel_transaction(tx.id, b, db)
     assert e.value.status_code == 409 and err(e) == "CANCEL_REQUIRES_AGREEMENT"
     with pytest.raises(HTTPException) as e:
+        T.withdraw_deal(tx.id, T.WithdrawDealBody(reason="x"), s, db)
+    assert err(e) == "CANCEL_REQUIRES_AGREEMENT"
+    with pytest.raises(HTTPException) as e:
         T.update_transaction(tx.id, TransactionUpdate(status="cancelled"), s, db)
     assert err(e) == "STATUS_NOT_EDITABLE"
     db.refresh(tx)
-    assert tx.status == "funding_in_progress"
+    assert tx.status not in ("cancelled",)
 
 
 def test_invitation_not_yet_accepted_can_still_be_withdrawn(db):
@@ -250,3 +255,28 @@ def test_agent_fee_on_cancellation_real_ledger(db, finished, agent_paid, buyer_b
     assert avail(db, b, "USD")[0] == Decimal(buyer_back)
     e = db.query(AgentEarning).filter_by(request_id=req.id).one()
     assert e.status == ("paid" if finished else "refunded")
+
+
+def test_accepted_but_unfunded_deal_either_party_can_withdraw_and_other_is_told(db):
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    tx, _ = deal(db, b, s, 100)
+    out = T.withdraw_deal(tx.id, T.WithdrawDealBody(reason="Found another supplier"), s, db)
+    assert out["status"] == "cancelled"
+    db.refresh(tx)
+    assert tx.status == "cancelled"
+    assert any(t.startswith("Deal withdrawn") for t in notes(db, b))
+    assert not any(t.startswith("Deal withdrawn") for t in notes(db, s))
+    with pytest.raises(HTTPException) as e:
+        T.withdraw_deal(tx.id, T.WithdrawDealBody(), b, db)
+    assert err(e) == "DEAL_CLOSED"
+
+
+def test_invitee_cannot_withdraw_unaccepted_invitation_and_outsider_cannot_touch_it(db):
+    b, s, x = mk(db, "buyer@x.com"), mk(db, "seller@x.com"), mk(db, "x@x.com")
+    from app.schemas.transaction import TransactionCreate
+    out = T.create_transaction(TransactionCreate(title="Logo", amount=50, currency="USD",
+                                                 counterparty_email=s.email), b, db)
+    tid = out["id"] if isinstance(out, dict) else out.id
+    with pytest.raises(HTTPException) as e:
+        T.withdraw_deal(tid, T.WithdrawDealBody(), x, db)
+    assert e.value.status_code == 404

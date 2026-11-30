@@ -145,6 +145,7 @@ def build_chat_message_event(message_obj) -> dict:
             "id": str(message_obj.id),
             "sender_id": str(message_obj.sender_id),
             "sender_name": sender_name,
+            "sender_avatar_url": getattr(sender, "avatar_url", None) if sender else None,
             "content": content,
             "message_type": getattr(message_obj, "message_type", "text"),
             "created_at": message_obj.created_at.isoformat(),

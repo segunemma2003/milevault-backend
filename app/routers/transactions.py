@@ -415,37 +415,84 @@ def update_transaction(
     return transaction_to_dict(tx)
 
 
+class WithdrawDealBody(BaseModel):
+    reason: Optional[str] = None
+
+
 @router.delete("/{transaction_id}")
 def cancel_transaction(
     transaction_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    tx = db.query(Transaction).filter(Transaction.id == transaction_id).first()
-    if not tx:
+    """Kept for older clients: same as POST /{id}/withdraw without a reason."""
+    return withdraw_deal(transaction_id, WithdrawDealBody(), current_user, db)
+
+
+@router.post("/{transaction_id}/withdraw")
+def withdraw_deal(
+    transaction_id: str,
+    body: WithdrawDealBody,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Withdraw from a deal that hasn't really started.
+
+    • Invitation not accepted yet: only the person who sent it can withdraw it.
+    • Accepted but no money in escrow, no work started, nothing delivered: either party can withdraw alone.
+    • Anything else (money escrowed, work started, dispute) needs a cancellation request the other party accepts.
+    The other party is told (in-app and email) with the reason.
+    """
+    from app.models.delivery import Shipment
+    from app.services.deal_cancellation import PRE_START_STATUSES, FINAL_STATUSES, pending_request
+    from app.services.agent_fee_service import settle_held_agent_fees_on_cancellation
+
+    tx = _locked_deal(db, transaction_id)
+    if current_user.id not in (tx.buyer_id, tx.seller_id, getattr(tx, "initiated_by_user_id", None)):
         raise HTTPException(status_code=404, detail="Deal not found")
-    initiator = getattr(tx, "initiated_by_user_id", None)
-    if initiator:
+    if tx.status in FINAL_STATUSES:
+        raise HTTPException(status_code=409, detail={"error": "DEAL_CLOSED", "message": f"This deal is already {tx.status}."})
+    reason = (body.reason or "").strip()[:500]
+
+    if tx.status in PRE_START_STATUSES:
+        initiator = getattr(tx, "initiated_by_user_id", None) or tx.buyer_id
         if current_user.id != initiator:
-            raise HTTPException(status_code=403, detail="Only the person who sent this invitation can cancel it")
-    elif tx.buyer_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Only the buyer can cancel")
+            raise HTTPException(status_code=403, detail={
+                "error": "NOT_INITIATOR",
+                "message": "Only the person who sent this invitation can withdraw it. You can decline it instead."})
+    else:
+        milestones = db.query(Milestone).filter(Milestone.transaction_id == tx.id).all()
+        money_in = any((m.funded_amount or 0) > 0 or m.is_funded for m in milestones)
+        work = any(m.status not in ("pending",) for m in milestones)
+        shipped = db.query(Shipment).filter(Shipment.transaction_id == tx.id,
+                                            Shipment.status.notin_(("quoted", "awaiting_payment", "cancelled", "failed"))).first()
+        if tx.status == "disputed" or money_in or work or shipped:
+            raise HTTPException(status_code=409, detail={
+                "error": "CANCEL_REQUIRES_AGREEMENT",
+                "message": "Money is already in escrow or work has started on this deal, so you can't withdraw alone. "
+                           "Send a cancellation request; the deal is cancelled once the other party accepts.",
+            })
+        req = pending_request(db, tx.id)
+        if req:
+            req.status = "withdrawn"
+        for sh in db.query(Shipment).filter(Shipment.transaction_id == tx.id,
+                                            Shipment.status.in_(("quoted", "awaiting_payment"))).all():
+            sh.status = "cancelled"
 
-    from app.services.deal_cancellation import PRE_START_STATUSES
-    if tx.status not in PRE_START_STATUSES:
-        if tx.status in ("completed", "cancelled", "refunded", "declined", "expired"):
-            raise HTTPException(status_code=409, detail={"error": "DEAL_CLOSED", "message": f"This deal is already {tx.status}."})
-        raise HTTPException(status_code=409, detail={
-            "error": "CANCEL_REQUIRES_AGREEMENT",
-            "message": "This deal has started, so it can only be cancelled if the other party agrees. Send a cancellation request instead.",
-        })
-
-    from app.services.agent_fee_service import refund_held_agent_fees_for_transaction
-
-    refund_held_agent_fees_for_transaction(db, tx)
+    settle_held_agent_fees_on_cancellation(db, tx)
     tx.status = "cancelled"
+
+    who = (f"{current_user.first_name} {current_user.last_name}".strip() or current_user.email)
+    title = f"Deal withdrawn: {tx.title}"
+    msg = f"{who} withdrew from the deal \"{tx.title}\". No money was held in escrow, so nothing needs to be refunded."
+    if reason:
+        msg += f" Reason: {reason}"
+    others = {u for u in (tx.buyer_id, tx.seller_id, getattr(tx, "initiated_by_user_id", None)) if u and u != current_user.id}
+    for uid in others:
+        _notify_deal(db, uid, title, msg, tx)
     db.commit()
-    return {"message": "Deal cancelled"}
+    return {"message": "You withdrew from this deal. The other party has been told.", "status": "cancelled"}
 
 
 # ══════════════════════════════════════════════════════════════════
