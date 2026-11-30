@@ -714,7 +714,7 @@ def withdraw(
     create_notification(
         db, current_user.id,
         "Withdrawal Requested",
-        f"Withdrawal of {currency_upper} {payload.amount:.2f} is being processed. It typically takes 1–3 business days.",
+        f"Withdrawal of {currency_upper} {payload.amount:.2f} is being processed. You'll usually receive it within 1 hour.",
         "payment",
     )
     db.commit()
