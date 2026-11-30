@@ -45,6 +45,7 @@ class ConvertRequest(BaseModel):
     from_currency: str
     to_currency: str
     amount: float
+    expected_rate: Optional[float] = None   # the rate the user saw; if the admin changed it since, ask again
 
 
 class TransferRequest(BaseModel):

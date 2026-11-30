@@ -151,7 +151,7 @@ def _apply_verified_deposit(
     return txn, balance
 
 
-def _get_exchange_rate(db: Session, from_code: str, to_code: str) -> float:
+def _get_exchange_rate(db: Session, from_code: str, to_code: str, allow_cross: bool = True) -> float:
     """
     Get rate from admin-controlled ExchangeRate table.
     Falls back to 1.0 (same currency) or raises if pair not found.
@@ -189,6 +189,13 @@ def _get_exchange_rate(db: Session, from_code: str, to_code: str) -> float:
             # The spread is the platform's margin: it must make the conversion slightly worse for
             # the user in both directions (it used to be multiplied in here, paying them extra).
             return round(1 / (inverse.rate * spread), 8)
+
+        # No pair set for these two (e.g. GBP → NGN): go through USD when both are priced against it.
+        if allow_cross and "USD" not in (from_code, to_code):
+            try:
+                return round(_get_exchange_rate(db, from_code, "USD", False) * _get_exchange_rate(db, "USD", to_code, False), 8)
+            except HTTPException:
+                pass
 
         raise HTTPException(
             status_code=422,
@@ -837,6 +844,23 @@ def transfer_funds(
 
 # ─── Currency conversion ──────────────────────────────────────────────────────
 
+def _quote(db: Session, from_code: str, to_code: str, amount: float) -> dict:
+    if from_code == to_code:
+        raise HTTPException(status_code=422, detail={"error": "SAME_CURRENCY", "message": "Choose two different currencies."})
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail={"error": "INVALID_AMOUNT", "message": "Enter an amount greater than zero."})
+    rate = _get_exchange_rate(db, from_code, to_code)
+    converted = float(ledger.quantize(ledger.to_decimal(amount) * ledger.to_decimal(rate), to_code, db))
+    return {"from_currency": from_code, "to_currency": to_code, "amount": amount, "rate": rate,
+            "converted_amount": converted, "note": "Bondrova's rate, including its spread."}
+
+
+@router.get("/convert/quote", summary="How much you'd get converting between two of your balances (no money moves)")
+def convert_quote(from_currency: str, to_currency: str, amount: float,
+                  current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _quote(db, from_currency.upper(), to_currency.upper(), amount)
+
+
 @router.post("/convert")
 def convert_currency(
     payload: ConvertRequest,
@@ -845,6 +869,8 @@ def convert_currency(
 ):
     from_code = payload.from_currency.upper()
     to_code = payload.to_currency.upper()
+    if getattr(current_user, "wallet_frozen", False):
+        raise HTTPException(status_code=403, detail={"error": "WALLET_FROZEN", "message": "Your wallet has been frozen. Contact support."})
 
     if from_code == to_code:
         raise HTTPException(
@@ -859,6 +885,10 @@ def convert_currency(
         )
 
     rate = _get_exchange_rate(db, from_code, to_code)
+    if payload.expected_rate and abs(rate - payload.expected_rate) > max(1e-8, abs(payload.expected_rate) * 1e-6):
+        raise HTTPException(status_code=409, detail={
+            "error": "RATE_CHANGED", "rate": rate,
+            "message": f"The rate just changed to 1 {from_code} = {rate:,.6g} {to_code}. Check the new amount and confirm again."})
     converted = float(ledger.quantize(ledger.to_decimal(payload.amount) * ledger.to_decimal(rate), to_code, db))
     if converted <= 0:
         raise HTTPException(
