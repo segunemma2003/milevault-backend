@@ -128,7 +128,7 @@ class PlatformSettings(Base):
     buyer_fee_share = Column(Float, default=100.0)
     seller_fee_share = Column(Float, default=0.0)
 
-    withdrawal_fee_percent = Column(Float, default=0.5)
+    withdrawal_fee_percent = Column(Float, default=0.0)  # free by default; set in Admin → Settings
     withdrawal_fee_fixed = Column(Float, default=0.0)
     # Paid by whoever opens a dispute: fixed (fee currency) + % of the disputed amount. 0 = free.
     dispute_fee_fixed = Column(Float, default=0.0)
