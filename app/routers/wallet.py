@@ -743,8 +743,13 @@ def transfer_funds(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Send funds from your wallet to another Bondrova user by email."""
-    if payload.amount <= 0:
+    """Disabled: Bondrova only moves money between people through a deal (escrow), never wallet to wallet."""
+    raise HTTPException(status_code=403, detail={
+        "error": "TRANSFERS_DISABLED",
+        "message": "Bondrova doesn't send money between people outside a deal. Create a deal instead: "
+                   "the money is held in escrow and released when the work or goods are delivered.",
+    })
+    if payload.amount <= 0:  # noqa — kept for reference; unreachable while transfers are disabled
         raise HTTPException(
             status_code=422,
             detail={"error": "INVALID_AMOUNT", "message": "Transfer amount must be greater than zero."},

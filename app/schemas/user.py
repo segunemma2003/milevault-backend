@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 
 
@@ -62,6 +62,8 @@ class UserPublic(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
+    # Default role for new deals. Every account can buy and sell; the role is chosen again on each deal.
+    role: Optional[Literal["buyer", "seller"]] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     phone: Optional[str] = None
