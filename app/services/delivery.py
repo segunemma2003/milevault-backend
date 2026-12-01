@@ -245,13 +245,34 @@ def quote(db: Session, tx: Transaction, user: User, *, direction: str, milestone
         m = db.query(Milestone).filter(Milestone.id == milestone_id, Milestone.transaction_id == tx.id).first()
         if not m:
             raise DeliveryError(404, "MILESTONE_NOT_FOUND", "That milestone isn't part of this deal.")
+    # Names and emails always come from the deal's parties (who sends depends on the direction); only the
+    # phone and street address are typed in.
+    seller_u, buyer_u = db.get(User, tx.seller_id), db.get(User, tx.buyer_id)
+    from_u, to_u = (seller_u, buyer_u) if direction == "to_buyer" else (buyer_u, seller_u)
+    def _who(u: User) -> dict:
+        return {"name": f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email, "email": u.email}
+    sender = {**(sender or {}), **_who(from_u)}
+    receiver = {**(receiver or {}), **_who(to_u)}
     s, r = _clean_addr(sender, "pickup address"), _clean_addr(receiver, "delivery address")
 
     items = package.get("items") or []
     if not items:
         raise DeliveryError(422, "PACKAGE_REQUIRED", "Describe what's being sent.")
+    # What's sent must be what the deal is about: a goods deal's own items (no more than the agreed quantity),
+    # otherwise the milestone / deal title.
+    deal_items = {str(i.get("name") or "").strip().lower(): i for i in (getattr(tx, "items", None) or [])}
+    fixed_name = (m.title if milestone_id else tx.title)[:100] if not deal_items else None
     clean_items = []
     for it in items[:20]:
+        if deal_items:
+            di = deal_items.get(str(it.get("name") or "").strip().lower())
+            if not di:
+                raise DeliveryError(422, "ITEM_NOT_IN_DEAL", "You can only send the items listed on this deal.")
+            if int(it.get("quantity") or 1) > int(di.get("quantity") or 1):
+                raise DeliveryError(422, "TOO_MANY", f"The deal has {di.get('quantity')} × {di.get('name')}.")
+            it = {**it, "name": di["name"], "description": di.get("description") or di["name"]}
+        elif fixed_name:
+            it = {**it, "name": fixed_name, "description": it.get("description") or fixed_name}
         try:
             w, v, q = float(it.get("weight_kg")), float(it.get("value")), int(it.get("quantity") or 1)
         except (TypeError, ValueError):

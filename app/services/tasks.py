@@ -151,43 +151,85 @@ def process_kyc_document(self, kyc_doc_id: str) -> dict:
 )
 def auto_release_milestone(self, milestone_id: str) -> dict:
     """
-    Auto-release escrow to seller if buyer hasn't approved within AUTO_RELEASE_DAYS.
-    Called after delivery is submitted. Skips if milestone already completed/disputed.
+    Auto-release escrow to the seller once the buyer's review period has passed without approval,
+    changes or a dispute. Scheduled when a delivery is submitted; `auto_release_overdue` also sweeps
+    every 15 minutes so a missed or lost timer (worker restart, outage) can never leave money stuck.
     """
     from app.database import SessionLocal
     db = SessionLocal()
     try:
-        from datetime import datetime
-        from app.models.transaction import Milestone, Transaction
-        milestone = db.query(Milestone).filter(Milestone.id == milestone_id).first()
-        if not milestone:
-            return {"status": "not_found"}
-        if milestone.status in ("completed", "disputed", "revision_requested"):
-            return {"status": "skipped", "reason": milestone.status}
-        if milestone.status not in ("under_review", "delivered"):
-            return {"status": "skipped", "reason": f"status={milestone.status}"}
-        # Check auto_release_at
-        if milestone.auto_release_at and datetime.utcnow() < milestone.auto_release_at:
-            return {"status": "not_yet_due"}
-
-        from app.services.delivery_validation import delivery_meets_auto_release_bar
-
-        if not delivery_meets_auto_release_bar(milestone):
-            logger.warning("auto_release_milestone skipped: delivery failed minimum validation for %s", milestone_id)
-            return {"status": "skipped", "reason": "delivery_failed_auto_release_bar"}
-
-        tx = db.query(Transaction).filter(Transaction.id == milestone.transaction_id).first()
-        if not tx:
-            return {"status": "tx_not_found"}
-
-        from app.routers.transactions import _release_milestone_escrow
-        _release_milestone_escrow(db, tx, milestone, feedback="Auto-released after buyer inactivity period.")
-        db.commit()
-        logger.info(f"Auto-released milestone {milestone_id}")
-        return {"status": "released", "milestone_id": milestone_id}
+        return release_if_due(db, milestone_id)
     except Exception as exc:
         db.rollback()
         raise self.retry(exc=exc)
+    finally:
+        db.close()
+
+
+def release_if_due(db, milestone_id: str) -> dict:
+    """Release one milestone if its review period is over. Row-locked, so two callers can't both release it."""
+    from datetime import datetime
+    from app.models.transaction import Milestone, Transaction
+    milestone = db.query(Milestone).filter(Milestone.id == milestone_id).with_for_update().first()
+    if not milestone:
+        return {"status": "not_found"}
+    if milestone.status in ("completed", "disputed", "revision_requested"):
+        db.rollback()
+        return {"status": "skipped", "reason": milestone.status}
+    if milestone.status not in ("under_review", "delivered"):
+        db.rollback()
+        return {"status": "skipped", "reason": f"status={milestone.status}"}
+    if milestone.auto_release_at and datetime.utcnow() < milestone.auto_release_at:
+        db.rollback()
+        return {"status": "not_yet_due"}
+
+    from app.services.delivery_validation import delivery_meets_auto_release_bar
+    if not delivery_meets_auto_release_bar(milestone):
+        db.rollback()
+        logger.warning("auto_release skipped: delivery failed minimum validation for %s", milestone_id)
+        return {"status": "skipped", "reason": "delivery_failed_auto_release_bar"}
+
+    tx = db.query(Transaction).filter(Transaction.id == milestone.transaction_id).first()
+    if not tx:
+        db.rollback()
+        return {"status": "tx_not_found"}
+    if tx.status in ("disputed", "cancelled", "refunded"):
+        db.rollback()
+        return {"status": "skipped", "reason": f"deal {tx.status}"}
+
+    from app.routers.transactions import _release_milestone_escrow
+    _release_milestone_escrow(db, tx, milestone, feedback="Auto-released after buyer inactivity period.")
+    db.commit()
+    logger.info("Auto-released milestone %s", milestone_id)
+    return {"status": "released", "milestone_id": milestone_id}
+
+
+@celery_app.task(name="app.services.tasks.auto_release_overdue")
+def auto_release_overdue() -> dict:
+    """Every 15 min: release every delivered milestone whose review period has ended (catches missed timers)."""
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models.transaction import Milestone
+    db = SessionLocal()
+    released, failed = 0, 0
+    try:
+        ids = [m.id for m in db.query(Milestone.id).filter(
+            Milestone.status.in_(("under_review", "delivered")),
+            Milestone.auto_release_at.isnot(None),
+            Milestone.auto_release_at <= datetime.utcnow(),
+        ).limit(500).all()]
+        db.rollback()
+        for mid in ids:
+            try:
+                if release_if_due(db, mid).get("status") == "released":
+                    released += 1
+            except Exception as exc:  # noqa: BLE001 — one bad milestone must not block the rest
+                db.rollback()
+                failed += 1
+                logger.error("auto_release_overdue: %s failed: %s", mid, exc)
+        if released or failed:
+            logger.warning("auto_release_overdue: released %d, failed %d", released, failed)
+        return {"released": released, "failed": failed, "checked": len(ids)}
     finally:
         db.close()
 

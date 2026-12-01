@@ -239,3 +239,29 @@ def test_only_a_key_that_exists_can_be_used(db, sb, monkeypatch):
 ])
 def test_speed_labels_follow_the_courier_eta(eta, speed):
     assert DL._speed({"delivery_eta": eta}) == speed
+
+
+def test_names_come_from_the_parties_and_only_deal_items_can_be_sent(db, sb):
+    from app.schemas.transaction import DealItem, TransactionCreate
+    b, s = mk(db, "buyer@x.com"), mk(db, "seller@x.com")
+    out = T.create_transaction(TransactionCreate(title="Phones", amount=400, currency="USD", deal_kind="goods",
+                                                 items=[DealItem(name="iPhone 12", quantity=2, unit_price=200)],
+                                                 counterparty_email=s.email), b, db)
+    tid = out["id"] if isinstance(out, dict) else out.id
+    T.accept_transaction(tid, s, db)
+    tx = db.get(Transaction, tid)
+    fake = dict(ADDR_S, name="Someone Else", email="other@x.com")
+    def q(items):
+        body = R.QuoteBody(direction="to_buyer", sender=R.Address(**fake), receiver=R.Address(**ADDR_B),
+                           category_id=3035980, items=items)
+        return R.quote_delivery(tx.id, body, s, db)
+    with pytest.raises(HTTPException) as e:
+        q([R.Item(name="Laptop", weight_kg=1, value=1000, quantity=1)])
+    assert e.value.detail["error"] == "ITEM_NOT_IN_DEAL"
+    with pytest.raises(HTTPException) as e:
+        q([R.Item(name="iPhone 12", weight_kg=1.5, value=200, quantity=3)])
+    assert e.value.detail["error"] == "TOO_MANY"
+    out = q([R.Item(name="iphone 12", weight_kg=1.5, value=200, quantity=2)])
+    sh = db.get(Shipment, out["id"])
+    assert sh.sender["name"] == "S X" and sh.sender["email"] == "seller@x.com"   # not the typed "Someone Else"
+    assert sh.receiver["email"] == "buyer@x.com"

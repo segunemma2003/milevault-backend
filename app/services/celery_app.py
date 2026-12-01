@@ -32,6 +32,10 @@ celery_app.conf.update(
         "app.services.tasks.process_refund": {"queue": "payments"},
     },
     beat_schedule={
+        "auto-release-overdue": {
+            "task": "app.services.tasks.auto_release_overdue",
+            "schedule": crontab(minute="*/15"),
+        },
         "purge-idempotency-records-daily": {
             "task": "app.services.tasks.purge_idempotency_records",
             "schedule": crontab(hour=4, minute=45),

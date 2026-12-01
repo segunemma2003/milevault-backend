@@ -51,6 +51,15 @@ class InvalidDeliveryReport(BaseModel):
     note: str = Field(..., min_length=10)
 
 
+class DealItem(BaseModel):
+    """One item in a goods deal."""
+    name: str = Field(..., min_length=2, max_length=200)
+    quantity: int = Field(1, ge=1, le=100000)
+    unit_price: float = Field(..., gt=0)
+    condition: Optional[Literal["new", "used", "refurbished"]] = None
+    description: Optional[str] = Field(None, max_length=1000)   # specs, serial/IMEI, colour, size…
+
+
 class MilestoneCreate(BaseModel):
     title: str
     description: Optional[str] = None
@@ -111,6 +120,9 @@ class TransactionCreate(BaseModel):
     counterparty_email: Optional[str] = None
     supporting_url: Optional[str] = None
     milestones: Optional[List[MilestoneCreate]] = []
+    # "goods": selling/buying items (list them in `items`, paid in one payment). "service": a project paid by milestones.
+    deal_kind: Optional[Literal["goods", "service"]] = None
+    items: Optional[List[DealItem]] = Field(None, max_length=100)
     # "buyer" = I am the buyer (I will fund); counterparty is seller. "seller" = I am the seller; counterparty must be a registered buyer who will fund.
     initiated_as: Literal["buyer", "seller"] = "buyer"
 

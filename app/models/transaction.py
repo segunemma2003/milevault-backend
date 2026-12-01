@@ -14,6 +14,10 @@ class Transaction(Base):
     amount = Column(Float, nullable=False)
     currency = Column(String(10), nullable=False, default="NGN")
     type = Column(String(20), nullable=False, default="milestone")  # one_time | milestone
+    # What the deal is for: "goods" (a list of items, paid in one go) or "service" (a project paid by milestones).
+    # None on deals made before this existed (treated as a service/project).
+    deal_kind = Column(String(10), nullable=True)
+    items = Column(JSON, nullable=True)   # goods: [{name, quantity, unit_price, condition, description}]
     status = Column(String(30), nullable=False, default="pending_acceptance")
     # State machine:
     # draft → pending_acceptance → funding_in_progress → partially_funded

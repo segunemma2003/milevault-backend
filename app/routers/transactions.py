@@ -130,6 +130,8 @@ def transaction_to_dict(tx: Transaction) -> dict:
         "amount": tx.amount,
         "currency": tx.currency,
         "type": tx.type,
+        "deal_kind": getattr(tx, "deal_kind", None) or "service",
+        "items": getattr(tx, "items", None) or [],
         "status": tx.status,
         "buyer_id": tx.buyer_id,
         "seller_id": tx.seller_id,
@@ -262,7 +264,20 @@ def create_transaction(
                 "max_amount": round(cap_local, 2),
             },
         )
-    ms_in = list(payload.milestones or [])
+    # Goods: the items are the deal. One payment for all of them; the price is the sum of the items.
+    goods = payload.deal_kind == "goods"
+    items = None
+    if goods:
+        if not payload.items:
+            raise HTTPException(status_code=422, detail={"error": "ITEMS_REQUIRED",
+                                "message": "Add at least one item you are selling or buying."})
+        items = [{"name": i.name.strip(), "quantity": int(i.quantity), "unit_price": round(float(i.unit_price), 2),
+                  "condition": i.condition, "description": (i.description or "").strip() or None} for i in payload.items]
+        items_total = round(sum(i["quantity"] * i["unit_price"] for i in items), 2)
+        if abs(items_total - deal_amount) > 0.01:
+            raise HTTPException(status_code=422, detail={"error": "ITEMS_DONT_ADD_UP",
+                                "message": f"The items add up to {deal_cur} {items_total:,.2f} but the deal is {deal_cur} {deal_amount:,.2f}."})
+    ms_in = [] if goods else list(payload.milestones or [])
     if ms_in:
         ms_total = round(sum(float(m.amount) for m in ms_in), 2)
         if abs(ms_total - deal_amount) > 0.01:
@@ -276,6 +291,8 @@ def create_transaction(
         amount=deal_amount,
         currency=deal_cur,
         type="milestone" if len(ms_in) > 1 else "one_time",
+        deal_kind=payload.deal_kind or "service",
+        items=items,
         buyer_id=buyer_id,
         seller_id=seller_id,
         initiated_by_user_id=current_user.id,
@@ -296,7 +313,12 @@ def create_transaction(
     created_ms = []
     if not ms_in:
         # A deal without milestones is one payment, released in full when the buyer approves.
-        created_ms.append(Milestone(transaction_id=tx.id, title="Full payment", description=payload.description,
+        if goods:
+            n = sum(i["quantity"] for i in items)
+            ms_title = items[0]["name"] if len(items) == 1 and n == 1 else f"{n} item{'s' if n != 1 else ''}: {payload.title}"[:300]
+        else:
+            ms_title = "Full payment"
+        created_ms.append(Milestone(transaction_id=tx.id, title=ms_title, description=payload.description,
                                     amount=deal_amount, currency=deal_cur, due_date=payload.expected_completion_date))
         db.add(created_ms[-1])
     for m in ms_in:

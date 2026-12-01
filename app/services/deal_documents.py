@@ -93,6 +93,9 @@ def build_terms(db: Session, tx: Transaction) -> dict:
             for m in _milestones(db, tx)
         ],
         "fee_paid_by": tx.service_fee_payment or "buyer",
+        # Only on deals that recorded what they are for, so contracts made before keep the same terms hash.
+        **({"kind": tx.deal_kind} if getattr(tx, "deal_kind", None) else {}),
+        **({"items": tx.items} if getattr(tx, "items", None) else {}),
         # Only on split deals, so contracts already signed on buyer/seller deals keep the same terms hash.
         **({"fee_buyer_share": round(float(tx.buyer_fee_ratio or 0), 2)} if tx.service_fee_payment == "split" else {}),
         "review_days": get_auto_release_days(db),
@@ -265,23 +268,27 @@ def render_contract(db: Session, c: DealContract) -> str:
         for i, m in enumerate(t["milestones"], 1))
     split = (f"both Parties, the Buyer paying {t['fee_buyer_share']:g}% and the Seller {100 - t['fee_buyer_share']:g}%"
              if "fee_buyer_share" in t else "both Parties in the agreed split")
-    payer = {"buyer": "the Buyer, and is added to each Milestone payment",
-             "seller": "the Seller, and is deducted from each release",
-             "split": split}.get(t["fee_paid_by"], "the Buyer, and is added to each Milestone payment")
+    _per = "each Milestone payment" if (t.get("kind") != "goods" and len(t["milestones"]) > 1) else "the payment"
+    payer = {"buyer": f"the Buyer, and is added to {_per}",
+             "seller": "the Seller, and is deducted from the money released to the Seller",
+             "split": split}.get(t["fee_paid_by"], f"the Buyer, and is added to {_per}")
     df = t.get("dispute_fee") or {}
     dispute_fee = " plus ".join(x for x in (
         _money("USD", df["fixed"]) if df.get("fixed") else "", f"{df['percent']:g}% of the disputed amount" if df.get("percent") else "") if x) or "no fee"
     agent = t.get("agent")
-    n = 0
 
-    def clause(title: str, subs: list[str]) -> str:
-        nonlocal n
-        n += 1
-        items = "".join(f"<div class='sub'><span class='n'>{n}.{k}</span>{s}</div>" for k, s in enumerate(subs, 1))
-        return f"<div class='clause'><div class='ct'>{n}. {title}</div>{items}</div>"
+    def clause(title: str, subs: list) -> tuple:
+        return (title, subs)   # numbered when the clauses are put together, in reading order
+
+    def number(cls: list) -> str:
+        out = []
+        for k, (title, subs) in enumerate([c for c in cls if c], 1):
+            items = "".join(f"<div class='sub'><span class='n'>{k}.{j}</span>{x}</div>" for j, x in enumerate(subs, 1))
+            out.append(f"<div class='clause'><div class='ct'>{k}. {title}</div>{items}</div>")
+        return "".join(out)
 
     def party(side: str, role: str) -> str:
-        return (f"<div class='party'><div class='role'>{role} (the “{role}”)</div>"
+        return (f"<div class='party'><div class='role'>{role}</div>"
                 f"<div class='pname'>{_e(t[side]['name'])}</div><div class='muted'>{_e(t[side]['email'] or '')}</div></div>")
 
     def execute(side: str, role: str) -> str:
@@ -293,44 +300,88 @@ def render_contract(db: Session, c: DealContract) -> str:
                 f"<div class='meta'>Name: {_e(t[side]['name'])}<br>"
                 f"Date: {(_datetime(at)) if at else '<em>Not signed yet</em>'}<br>Method: electronic signature (typed name)</div></div>")
 
-    clauses = "".join([
-        clause("Escrow and Payment", [
-            "The Buyer shall pay the price of each Milestone into escrow with Bondrova. Bondrova holds the money on behalf of "
-            "the Parties and shall not release it except as provided in this Agreement.",
-            "The Seller is not required to begin work on, or ship, a Milestone until it has been paid into escrow in full.",
-            f"If no Milestone has been paid in full within {t['funding_deadline_days']} days of this Agreement being accepted, "
-            f"both Parties will be reminded before the deadline{_grace_clause(t)}. If no Milestone is paid in full by then, the "
-            "Deal is cancelled; any part-payment is returned to the Buyer, and if nothing was paid the Deal simply ends.",
-        ]),
+    # Tailor the agreement to what the deal is for: goods (items), a one-payment project, or a staged project.
+    goods = t.get("kind") == "goods"
+    staged = not goods and len(t["milestones"]) > 1
+    items = t.get("items") or []
+    unit = "the Goods" if goods else ("each Milestone" if staged else "the Work")
+    agreement_name = "Escrow Agreement — Sale of Goods" if goods else (
+        "Escrow Agreement — Project (Milestones)" if staged else "Escrow Agreement — Project")
+
+    if goods:
+        payment = [
+            "The Buyer shall pay the Total Price into escrow with Bondrova. Bondrova holds the money on behalf of the "
+            "Parties and shall not release it except as provided in this Agreement.",
+            "The Seller is not required to hand over or ship the Goods until the Total Price has been paid into escrow in full.",
+        ]
+        delivery = clause("Delivery and Inspection of the Goods", [
+            "The Seller shall deliver the Goods in the quantity, description and condition stated in the Schedule, and "
+            "submit proof of delivery through Bondrova (for example a video of the Goods and their condition, photos, "
+            "serial or IMEI numbers, or a courier record).",
+            "The Buyer shall inspect the Goods on receipt and, within the Review period, either accept them or raise a "
+            "dispute if they are missing, damaged, not as described or not in the stated condition.",
+            "The money is released to the Seller when (a) the Buyer accepts the Goods; (b) the Seller enters the "
+            f"Buyer's one-time handover code at an in-person handover; or (c) {t['review_days']} days after delivery "
+            "if the Buyer has neither accepted the Goods nor raised a dispute.",
+        ])
+        title_risk = clause("Ownership and Risk", [
+            "The Goods remain at the Seller's risk until they are delivered to the Buyer or handed over in person.",
+            "Ownership of the Goods passes to the Buyer when the money for them is released to the Seller.",
+            "Goods returned to the Seller under a dispute decision must be returned in the condition in which they "
+            "were received.",
+        ])
+        changes = clause("Changes to this Agreement", [
+            "Any change to the Goods, quantities, prices or other terms of the Deal produces a new version of this "
+            "Agreement, which takes effect only when both Parties have signed it. Earlier versions are superseded.",
+        ])
+    else:
+        payment = [
+            ("The Buyer shall pay the price of each Milestone into escrow with Bondrova before work on it begins. "
+             if staged else "The Buyer shall pay the Total Price into escrow with Bondrova before work begins. ")
+            + "Bondrova holds the money on behalf of the Parties and shall not release it except as provided in this Agreement.",
+            f"The Seller is not required to begin {unit} until it has been paid into escrow in full.",
+        ]
+        delivery = clause("Delivery, Review and Release", [
+            f"The Seller shall deliver {unit} and submit proof of delivery (such as files, links, photos, video or "
+            "notes) through Bondrova.",
+            f"The Buyer shall review {unit} against the description and acceptance criteria in the Schedule and, within "
+            "the Review period, either approve it, request changes or raise a dispute.",
+            f"The money held for {unit} is released to the Seller when (a) the Buyer approves it; (b) the Seller enters "
+            f"the Buyer's one-time handover code; or (c) {t['review_days']} days after delivery if the Buyer has neither "
+            "approved it, requested changes nor raised a dispute.",
+        ])
+        title_risk = None
+        changes = clause("Changes to this Agreement", [
+            f"The Buyer may request revisions to delivered work in line with its acceptance criteria.",
+            "Any change to the terms of the Deal produces a new version of this Agreement, which takes effect only when "
+            "both Parties have signed it. Earlier versions are superseded.",
+        ])
+    payment.append(
+        f"If {'no Milestone has' if staged else 'the Total Price has not'} been paid in full within "
+        f"{t['funding_deadline_days']} days of this Agreement being accepted, both Parties will be reminded before the "
+        f"deadline{_grace_clause(t)}. If it is still not paid in full by then, the Deal is cancelled; any part-payment "
+        "is returned to the Buyer, and if nothing was paid the Deal simply ends.")
+
+    clauses = number([
+        clause("Escrow and Payment", payment),
         clause("Fees", [
-            f"Bondrova's escrow fee is payable by {payer}, as shown on each Milestone when the Deal was created.",
+            f"Bondrova's escrow fee is payable by {payer}, as shown when the Deal was created.",
             (f"A dispute fee of {dispute_fee} is payable by the Party who raises a dispute and is not refundable."
              if dispute_fee != "no fee" else "No fee is charged for raising a dispute."),
         ]),
-        clause("Delivery, Inspection and Release", [
-            "The Seller shall deliver each Milestone and submit proof of delivery (such as photos, video, files, links or a "
-            "courier record) through Bondrova.",
-            "The Buyer shall inspect each delivered Milestone and, within the review period, either approve it, request "
-            "changes or raise a dispute.",
-            "The money held for a Milestone is released to the Seller when (a) the Buyer approves it; (b) the Seller enters "
-            f"the Buyer's one-time handover code; or (c) {t['review_days']} days after delivery if the Buyer has neither "
-            "approved it, requested changes nor raised a dispute.",
-        ]),
-        clause("Changes to this Agreement", [
-            "The Buyer may request revisions to a delivered Milestone in line with its acceptance criteria.",
-            "Any change to the terms of the Deal produces a new version of this Agreement, which takes effect only when "
-            "both Parties have signed it. Earlier versions are superseded.",
-        ]),
+        delivery,
+        title_risk,
+        changes,
         clause("Disputes", [
-            "Either Party may raise a dispute about a Milestone before its money is released, with supporting evidence.",
-            "Bondrova will review the evidence from both Parties and decide how the money held in escrow for the disputed "
-            "Milestone is paid out. That decision is final as to the escrowed money for this Deal.",
+            f"Either Party may raise a dispute about {unit} before the money for it is released, with supporting evidence.",
+            "Bondrova will review the evidence from both Parties and decide how the money held in escrow is paid out. "
+            "That decision is final as to the escrowed money for this Deal.",
         ]),
         clause("Withdrawal and Cancellation", [
             "Before any money is paid into escrow, either Party may withdraw from the Deal by notice through Bondrova.",
             "Once money is in escrow, the Deal may be cancelled only with the agreement of both Parties. On cancellation, "
             "money still in escrow is returned to the Buyer, save for any part the Buyer agrees to pay the Seller (to "
-            "which Bondrova's usual fee applies). Milestones already released remain the property of the Seller.",
+            "which Bondrova's usual fee applies)." + (" Milestones already released remain the property of the Seller." if staged else ""),
         ]),
         *([clause("Verification Agent", [
             f"{_e(agent['name'])} is appointed as verification agent for a fee of {_money(agent['currency'], agent['fee'])}, "
@@ -338,8 +389,10 @@ def render_contract(db: Session, c: DealContract) -> str:
             "The fee is paid to the agent once their verification report is complete; otherwise it is returned to the Buyer.",
         ])] if agent else []),
         clause("Role of Bondrova", [
-            "Bondrova acts only as escrow holder and is not a party to the sale or service between the Buyer and the Seller. "
-            "Bondrova does not guarantee the quality, safety or legality of the goods or services.",
+            "Bondrova acts only as escrow holder and is not a party to the "
+            + ("sale of the Goods" if goods else "contract for the Work")
+            + " between the Buyer and the Seller. Bondrova does not guarantee the quality, safety or legality of the "
+            + ("Goods." if goods else "Work."),
             "Bondrova's Terms of Service, available at bondrova.com/terms, apply to both Parties and to this Agreement.",
         ]),
         clause("Electronic Signature and Records", [
@@ -349,11 +402,39 @@ def render_contract(db: Session, c: DealContract) -> str:
         ]),
     ])
 
+    if goods:
+        cond = {"new": "New", "used": "Used", "refurbished": "Refurbished"}
+        item_rows = "".join(
+            f"<tr><td>{k}</td><td><strong>{_e(it['name'])}</strong>"
+            + (f"<div class='muted'>{_e(it['description'])}</div>" if it.get("description") else "")
+            + f"</td><td>{_e(cond.get(it.get('condition') or '', '—'))}</td><td class='num'>{int(it['quantity'])}</td>"
+            f"<td class='num'>{_money(cur, it['unit_price'])}</td><td class='num'>{_money(cur, it['quantity'] * it['unit_price'])}</td></tr>"
+            for k, it in enumerate(items, 1))
+        schedule = (f"<table><tr><th>#</th><th>Item</th><th>Condition</th><th class='num'>Qty</th><th class='num'>Unit price</th>"
+                    f"<th class='num'>Amount</th></tr>{item_rows}<tr><td></td><td colspan='4'><strong>Total Price</strong></td>"
+                    f"<td class='num'><strong>{_money(cur, t['amount'])}</strong></td></tr></table>")
+        recital_a = (f"The Seller has agreed to sell, and the Buyer has agreed to buy, the goods listed in the Schedule "
+                     f"(the “<strong>Goods</strong>”) under the deal <strong>{_e(t['title'])}</strong> (the “<strong>Deal</strong>”).")
+        recital_b = "The Parties wish the Total Price to be held in escrow by Bondrova and released when the Buyer has received and accepted the Goods."
+        defs = (f"<div><dt>“Goods”</dt> <dd>means the items listed in the Schedule, in the stated quantity and condition.</dd></div>")
+        schedule_title = "Schedule — Goods"
+    else:
+        schedule = (f"<table><tr><th>#</th><th>{'Milestone' if staged else 'Work'}</th><th>Due</th><th class='num'>Price ({_e(cur)})</th></tr>{rows}"
+                    f"<tr><td></td><td><strong>Total Price</strong></td><td></td><td class='num'><strong>{_money(cur, t['amount'])}</strong></td></tr></table>")
+        recital_a = (f"The Seller has agreed to carry out, and the Buyer has agreed to pay for, the work described in the Schedule "
+                     f"(the “<strong>Work</strong>”) under the deal <strong>{_e(t['title'])}</strong> (the “<strong>Deal</strong>”).")
+        recital_b = ("The Parties wish the price to be held in escrow by Bondrova and released Milestone by Milestone as the Work is delivered."
+                     if staged else "The Parties wish the price to be held in escrow by Bondrova and released when the Work is delivered and approved.")
+        defs = ("<div><dt>“Milestone”</dt> <dd>means each stage of the Work listed in the Schedule, with its own price and acceptance criteria.</dd></div>"
+                if staged else "<div><dt>“Work”</dt> <dd>means the work or service described in the Schedule.</dd></div>")
+        schedule_title = "Schedule — Work and Milestones" if staged else "Schedule — Work"
+
     body = f"""
 <div class="contract">
 <div class="doc-head">
   <div class="brand">Bondrova · Escrow Services</div>
   <h1>Escrow Agreement</h1>
+  <div class="ref" style="font-weight:600;margin-bottom:4px">{_e(agreement_name.split(' — ')[1])}</div>
   <div class="ref">Agreement No. <strong>{_e(ref_no)}</strong> &nbsp;·&nbsp; Version {c.version} &nbsp;·&nbsp; Dated {made_on}</div>
   <div class="status"><span class="badge {status[1]}">{status[0]}</span></div>
 </div>
@@ -364,27 +445,26 @@ def render_contract(db: Session, c: DealContract) -> str:
 
 <h2>Background</h2>
 <ol class="recitals">
-<li><b>(A)</b> The Seller has agreed to supply, and the Buyer has agreed to buy, the goods or services described in the Schedule (the “<strong>Deal</strong>”): <strong>{_e(t['title'])}</strong>.</li>
-<li><b>(B)</b> The Parties wish the price to be held in escrow by Bondrova and released Milestone by Milestone as the Deal is delivered.</li>
+<li><b>(A)</b> {recital_a}</li>
+<li><b>(B)</b> {recital_b}</li>
 <li><b>(C)</b> The Parties therefore agree as follows.</li>
 </ol>
 
 <h2>Definitions</h2>
 <div class="defs">
-<div><dt>“Milestone”</dt> <dd>means each stage of the Deal listed in the Schedule, with its own price and acceptance criteria.</dd></div>
+{defs}
 <div><dt>“Escrow”</dt> <dd>means money paid by the Buyer and held by Bondrova until it is released or returned under this Agreement.</dd></div>
-<div><dt>“Review period”</dt> <dd>means {t['review_days']} days from the delivery of a Milestone.</dd></div>
-<div><dt>“Total Price”</dt> <dd>means {_money(cur, t['amount'])}, the sum of all Milestone prices.</dd></div>
+<div><dt>“Review period”</dt> <dd>means {t['review_days']} days from delivery.</dd></div>
+<div><dt>“Total Price”</dt> <dd>means {_money(cur, t['amount'])}.</dd></div>
 </div>
 
 <h2>Terms</h2>
 {clauses}
 
-<h2>Schedule — Deal and Milestones</h2>
+<h2>{schedule_title}</h2>
 {f"<p>{_e(t['description'])}</p>" if t['description'] else ''}
 {f"<p class='muted'>Expected completion: {_e(t['expected_completion_date'])}</p>" if t.get('expected_completion_date') else ''}
-<table><tr><th>#</th><th>Milestone</th><th>Due</th><th class="num">Price ({_e(cur)})</th></tr>{rows}
-<tr><td></td><td><strong>Total Price</strong></td><td></td><td class="num"><strong>{_money(cur, t['amount'])}</strong></td></tr></table>
+{schedule}
 
 <h2>Execution</h2>
 <p>By signing below, each Party confirms that they have read and agree to this Agreement.</p>
