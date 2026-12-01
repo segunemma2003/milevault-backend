@@ -63,48 +63,17 @@ def bal(db, u, currency):
 
 # ─── Wallet: transfer ─────────────────────────────────────────────────────────
 
-def test_transfer_moves_exact_amount_and_links_both_legs(db):
-    from app.routers.wallet import transfer_funds
-    from app.schemas.wallet import TransferRequest
-    a, b = user(db), user(db)
-    fund(db, a, "USDT", "10")
-    out = transfer_funds(TransferRequest(recipient_email=b.email, amount=3.333333, currency="USDT"), a, db)
-    assert bal(db, a, "USDT")[0] == Decimal("6.666667")
-    assert bal(db, b, "USDT")[0] == Decimal("3.333333")
-    assert Decimal(str(out["sender_new_balance"])) == Decimal("6.666667")
-    legs = db.query(WalletTransaction).filter(WalletTransaction.type.in_(("transfer_out", "transfer_in"))).all()
-    assert len(legs) == 2 and legs[0].reference and legs[0].reference == legs[1].reference
-
-
-def test_transfer_insufficient_and_frozen(db):
+def test_wallet_to_wallet_transfers_are_disabled(db):
+    """Money only moves between people through a deal (escrow), never wallet to wallet."""
     from app.routers.wallet import transfer_funds
     from app.schemas.wallet import TransferRequest
     a, b = user(db), user(db)
     fund(db, a, "NGN", "100")
     with pytest.raises(HTTPException) as e:
-        transfer_funds(TransferRequest(recipient_email=b.email, amount=100.01, currency="NGN"), a, db)
-    assert e.value.status_code == 422
-    assert bal(db, a, "NGN")[0] == Decimal("100")
-    a.wallet_frozen = True
-    db.commit()
-    with pytest.raises(HTTPException) as e:
-        transfer_funds(TransferRequest(recipient_email=b.email, amount=1, currency="NGN"), a, db)
-    assert e.value.status_code == 403
-
-
-def test_admin_reversal_takes_money_back_from_recipient(db):
-    from app.routers.admin import reverse_transfer
-    from app.routers.wallet import transfer_funds
-    from app.schemas.wallet import TransferRequest
-    a, b, admin = user(db), user(db), user(db, is_admin=True)
-    fund(db, a, "NGN", "500")
-    transfer_funds(TransferRequest(recipient_email=b.email, amount=200, currency="NGN"), a, db)
-    out_id = db.query(WalletTransaction).filter_by(type="transfer_out").one().id
-    reverse_transfer(out_id, "test", db, admin)
-    assert bal(db, a, "NGN")[0] == Decimal("500")
-    assert bal(db, b, "NGN")[0] == Decimal("0")  # previously recipient kept it → money created
-    with pytest.raises(HTTPException):
-        reverse_transfer(out_id, "again", db, admin)  # no longer completed → can't reverse twice
+        transfer_funds(TransferRequest(recipient_email=b.email, amount=50, currency="NGN"), a, db)
+    assert e.value.status_code == 403 and e.value.detail["error"] == "TRANSFERS_DISABLED"
+    assert bal(db, a, "NGN")[0] == Decimal("100") and bal(db, b, "NGN")[0] == Decimal("0")
+    assert not db.query(WalletTransaction).filter(WalletTransaction.type.in_(("transfer_out", "transfer_in"))).count()
 
 
 # ─── Wallet: withdrawals ─────────────────────────────────────────────────────
