@@ -73,9 +73,22 @@ def get_dashboard_stats(
 
     usd_balance = next((float(b.amount or 0) for b in balances if b.currency == "USD"), 0.0)
 
-    recent_txns = db.query(Transaction).filter(mine).order_by(Transaction.updated_at.desc()).limit(5).all()
+    # The dashboard picks the 5 that need this person most (same rule as the Deals table), so it gets enough
+    # recent deals plus what that rule looks at: parties, milestone states and any cancellation request.
+    from sqlalchemy.orm import selectinload
+    recent_txns = (db.query(Transaction).filter(mine)
+                   .options(selectinload(Transaction.milestones), selectinload(Transaction.cancellation_requests))
+                   .order_by(Transaction.updated_at.desc()).limit(50).all())
+    def _req(tx):
+        reqs = list(tx.cancellation_requests or [])
+        return {"status": reqs[-1].status, "requested_by": reqs[-1].requested_by} if reqs else None
     recent = [{"id": tx.id, "title": tx.title, "status": tx.status, "amount": tx.amount,
-               "currency": tx.currency, "updated_at": tx.updated_at} for tx in recent_txns]
+               "currency": tx.currency, "updated_at": tx.updated_at, "created_at": tx.created_at,
+               "buyer_id": tx.buyer_id, "seller_id": tx.seller_id,
+               "initiated_by_user_id": getattr(tx, "initiated_by_user_id", None),
+               "milestones": [{"status": m.status, "funded_amount": m.funded_amount, "is_funded": m.is_funded}
+                              for m in tx.milestones],
+               "cancellation_request": _req(tx)} for tx in recent_txns]
 
     if current_user.trust_score is None:
         from app.services import trust_score

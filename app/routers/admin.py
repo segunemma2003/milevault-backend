@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from sqlalchemy.orm import Session, joinedload, selectinload
+from app.services.ordering import attention_first
 from app.database import get_db
 from app.dependencies import get_current_admin, require_admin
 from app.models.user import User
@@ -449,7 +450,8 @@ def update_gateway(
 
 @router.get("/agents/pending", summary="List pending agent applications")
 def list_pending_agents(db: Session = Depends(get_db), _: User = Depends(require_admin("support"))):
-    agents = db.query(Agent).options(joinedload(Agent.user)).filter(Agent.status == AgentStatus.pending).all()
+    agents = (db.query(Agent).options(joinedload(Agent.user)).filter(Agent.status == AgentStatus.pending)
+              .order_by(Agent.created_at.desc()).all())
     return [
         {
             "id": str(a.id),
@@ -504,7 +506,7 @@ def approve_agent(
 @router.put("/agents/{agent_id}/reject", summary="Reject an agent application")
 def reject_agent(
     agent_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("support")),
 ):
@@ -537,7 +539,7 @@ def reject_agent(
 @router.put("/agents/{agent_id}/suspend", summary="Suspend an approved agent")
 def suspend_agent(
     agent_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("support")),
 ):
@@ -569,7 +571,8 @@ def list_refunds(
     q = db.query(Refund)
     if status_filter:
         q = q.filter(Refund.status == status_filter)
-    refunds = q.options(joinedload(Refund.recipient)).order_by(Refund.created_at.desc()).all()
+    refunds = q.options(joinedload(Refund.recipient)).order_by(
+        attention_first(Refund.status, "pending", "processing"), Refund.created_at.desc()).all()
     return [
         {
             "id": str(r.id),
@@ -700,7 +703,7 @@ def list_users(
     if role:
         q = q.filter(User.role == role)
     total = q.count()
-    users = q.offset((page - 1) * per_page).limit(per_page).all()
+    users = q.order_by(User.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
     return {
         "total": total,
         "page": page,
@@ -728,7 +731,7 @@ def list_users(
 @router.put("/users/{user_id}/deactivate", summary="Deactivate a user account")
 def deactivate_user(
     user_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("support")),
 ):
@@ -750,7 +753,7 @@ def deactivate_user(
 @router.put("/users/{user_id}/freeze-wallet", summary="Freeze a user's wallet (block all wallet operations)")
 def freeze_wallet(
     user_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("finance")),
 ):
@@ -781,7 +784,7 @@ def unfreeze_wallet(
 @router.put("/users/{user_id}/block-withdrawals", summary="Block withdrawals for a user")
 def block_withdrawals(
     user_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     _: User = Depends(require_admin("finance")),
 ):
@@ -812,7 +815,7 @@ def unblock_withdrawals(
 @router.post("/transfers/{wallet_txn_id}/reverse", summary="Reverse an internal wallet transfer")
 def reverse_transfer(
     wallet_txn_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("finance")),
 ):
@@ -902,7 +905,8 @@ def list_all_transactions(
         q = q.filter(Transaction.status == status_filter)
     total = q.count()
     txns = (q.options(joinedload(Transaction.buyer), joinedload(Transaction.seller))
-            .order_by(Transaction.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all())
+            .order_by(attention_first(Transaction.status, "disputed"), Transaction.updated_at.desc(),
+                      Transaction.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all())
     return {
         "total": total,
         "page": page,
@@ -985,7 +989,8 @@ def admin_list_disputes(
         q = q.filter(Dispute.status == status_filter)
     total = q.count()
     disputes = (q.options(joinedload(Dispute.raised_by_user), joinedload(Dispute.transaction), selectinload(Dispute.documents))
-                .order_by(Dispute.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all())
+                .order_by(attention_first(Dispute.status, "open", "in_review", "under_review"), Dispute.created_at.desc())
+                .offset((page - 1) * per_page).limit(per_page).all())
 
     result = []
     for d in disputes:
@@ -1440,7 +1445,9 @@ def list_withdrawals(
     q = db.query(WalletTransaction).filter(WalletTransaction.type == "withdrawal")
     if status and status != "all":
         q = q.filter(WalletTransaction.status == status)
-    txns = q.order_by(WalletTransaction.created_at.desc()).limit(200).all()
+    txns = q.order_by(attention_first(WalletTransaction.status, "pending", "processing"),
+                      WalletTransaction.created_at.desc()).limit(200).all()
+    from app.services.payment_flows import withdrawal_cancel_until
     users = {u.id: u for u in db.query(User).filter(User.id.in_({t.user_id for t in txns})).all()} if txns else {}
     result = []
     for t in txns:
@@ -1458,6 +1465,9 @@ def list_withdrawals(
             "reference": t.reference,
             "flagged_high_risk": bool(getattr(t, "flagged_high_risk", False)),
             "created_at": t.created_at.isoformat() if t.created_at else None,
+            # Paid by hand: the user may still cancel until this time, so don't send money before it.
+            "user_can_cancel_until": (lambda ok_until: ok_until[1].isoformat() if ok_until[0] and ok_until[1] else None)(
+                withdrawal_cancel_until(t)),
         })
     return {"withdrawals": result, "total": len(result)}
 
@@ -1465,7 +1475,7 @@ def list_withdrawals(
 @router.put("/withdrawals/{txn_id}/approve", summary="Approve a withdrawal — admin marks it processed")
 def approve_withdrawal(
     txn_id: str,
-    notes: Optional[str] = Body(None),
+    notes: Optional[str] = Body(None, embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("finance")),
 ):
@@ -1522,7 +1532,7 @@ def approve_withdrawal(
 @router.put("/withdrawals/{txn_id}/reject", summary="Reject a withdrawal — funds returned to user balance")
 def reject_withdrawal(
     txn_id: str,
-    reason: str = Body(...),
+    reason: str = Body(..., embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("finance")),
 ):
@@ -1779,7 +1789,8 @@ def list_all_agent_requests(
     if status_filter:
         q = q.filter(AgentRequest.status == status_filter)
     reqs = (q.options(selectinload(AgentRequest.agent).selectinload(Agent.user))
-            .order_by(AgentRequest.created_at.desc()).limit(200).all())
+            .order_by(attention_first(AgentRequest.status, AgentRequestStatus.pending), AgentRequest.created_at.desc())
+            .limit(200).all())
     txs = {t.id: t for t in db.query(Transaction).filter(Transaction.id.in_({str(x.transaction_id) for x in reqs})).all()} if reqs else {}
     buyers = {u.id: u for u in db.query(User).filter(User.id.in_({str(x.buyer_id) for x in reqs})).all()} if reqs else {}
     result = []
@@ -1894,7 +1905,7 @@ def list_agent_earnings(
     if status_filter:
         q = q.filter(AgentEarning.status == status_filter)
     earnings = (q.options(selectinload(AgentEarning.agent).selectinload(Agent.user))
-                .order_by(AgentEarning.created_at.desc()).limit(200).all())
+                .order_by(attention_first(AgentEarning.status, "held"), AgentEarning.created_at.desc()).limit(200).all())
     result = []
     for e in earnings:
         agent_user = e.agent.user if e.agent else None
@@ -1920,7 +1931,7 @@ def list_agent_earnings(
 @router.post("/agent-earnings/{earning_id}/payout", summary="Admin approves payout (ledger) for held earnings, or legacy mark-paid")
 def process_agent_payout(
     earning_id: str,
-    notes: Optional[str] = Body(None),
+    notes: Optional[str] = Body(None, embed=True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin("finance")),
 ):

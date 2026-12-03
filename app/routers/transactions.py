@@ -850,7 +850,7 @@ def accept_transaction(
 @router.post("/{transaction_id}/decline")
 def decline_transaction(
     transaction_id: str,
-    reason: Optional[str] = Body(None),
+    reason: Optional[str] = Body(None, embed=True),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1571,7 +1571,7 @@ def _update_reputation(db: Session, user_id: str):
 def request_revision(
     transaction_id: str,
     milestone_id: str,
-    note: str = Body(...),
+    note: str = Body(..., embed=True),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

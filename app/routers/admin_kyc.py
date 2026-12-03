@@ -119,6 +119,7 @@ def list_submissions(
             ],
         })
     out.sort(key=lambda r: r["submitted_at"] or datetime.min, reverse=True)
+    out.sort(key=lambda r: {"pending": 0, "rejected": 1}.get(r["overall_status"], 2))   # waiting for review first
     return out
 
 

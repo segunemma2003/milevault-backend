@@ -33,6 +33,8 @@ def _link_for(n: dict) -> str:
     from app.config import settings
     base = settings.FRONTEND_URL.rstrip("/")
     rid, rtype, ntype = n.get("related_item_id"), (n.get("related_item_type") or ""), (n.get("type") or "")
+    if rtype == "admin_withdrawal":
+        return f"{base}/admin/withdrawals"
     if rid and rtype == "transaction":
         return f"{base}/dashboard/deals/{rid}"
     if rid and rtype == "dispute":

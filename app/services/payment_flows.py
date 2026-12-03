@@ -473,10 +473,73 @@ def create_withdrawal(db: Session, user: User, *, destination_id: str, amount) -
         db.rollback()
         raise FlowError("INSUFFICIENT_BALANCE",
                         f"Your {dest.currency} balance ({e.have}) is less than {amt}.", 422)
+    alert_new_withdrawal(db, user, txn)
     db.commit()
     # Every withdrawal waits for a finance admin's approval (Admin → Withdrawals) before any
     # money is sent — there is deliberately no automatic payout path.
     return txn
+
+
+# A withdrawal the admin pays by hand (no saved destination) can be cancelled only for a short time after it's
+# requested: the admin is shown this time and must not send money before it. Withdrawals to a saved destination
+# are sent by Bondrova itself when the admin approves, so they can be cancelled any time before that.
+MANUAL_CANCEL_MINUTES = 10
+
+
+def withdrawal_cancel_until(txn: WalletTransaction) -> tuple[bool, Optional[datetime]]:
+    """(can the user cancel it now, until when — None = any time while it's pending)."""
+    if txn.type != "withdrawal" or txn.status != "pending":
+        return False, None
+    if txn.provider_payout_id or txn.failure_reason:   # a payout was attempted: its outcome must be settled first
+        return False, None
+    if txn.payout_destination_id:
+        return True, None
+    until = (txn.created_at or datetime.utcnow()) + timedelta(minutes=MANUAL_CANCEL_MINUTES)
+    return datetime.utcnow() < until, until
+
+
+def cancel_withdrawal(db: Session, user: User, withdrawal_id: str) -> WalletTransaction:
+    """The user takes back a withdrawal that hasn't been sent: pending → available, exactly once."""
+    txn = (db.query(WalletTransaction)
+           .filter(WalletTransaction.id == withdrawal_id, WalletTransaction.type == "withdrawal")
+           .populate_existing().with_for_update().first())
+    if not txn or txn.user_id != user.id:
+        raise FlowError("NOT_FOUND", "Withdrawal not found.", 404)
+    if txn.status != "pending":
+        raise FlowError("NOT_CANCELLABLE", f"This withdrawal is already {txn.status} and can't be cancelled.", 409)
+    ok, until = withdrawal_cancel_until(txn)
+    if not ok:
+        msg = ("Bondrova has already started sending this withdrawal. Contact support if it hasn't arrived."
+               if (txn.provider_payout_id or txn.failure_reason) else
+               f"Withdrawals paid by hand can only be cancelled in the first {MANUAL_CANCEL_MINUTES} minutes. "
+               "Contact support and we'll check whether it has been sent.")
+        raise FlowError("NOT_CANCELLABLE", msg, 409)
+    # Same reference and key as a rejected/failed payout, so the money can never come back twice.
+    ledger.move(db, user_id=user.id, currency=txn.currency, amount=txn.amount, from_bucket="pending",
+                to_bucket="available", reference_type="withdrawal_reversal", reference_id=str(txn.id),
+                description="Withdrawal cancelled by you", idempotency_key=str(txn.id))
+    txn.status = "cancelled"
+    txn.description = (txn.description or "Withdrawal") + " — cancelled by you"
+    create_notification(db, user.id, "Withdrawal cancelled",
+                        f"You cancelled your withdrawal of {txn.currency} {float(txn.amount):,.2f}. "
+                        "The money is back in your wallet.", "payment")
+    db.commit()
+    return txn
+
+
+def alert_new_withdrawal(db: Session, user: User, txn: WalletTransaction) -> None:
+    """Tell the customer it's in (in-app + email) and every admin who handles money that one is waiting."""
+    from app.dependencies import admin_can
+    amt = f"{txn.currency} {float(txn.amount):,.2f}"
+    create_notification(db, user.id, "Withdrawal requested",
+                        f"We've received your withdrawal of {amt}. You'll usually receive it within 1 hour. "
+                        "You can cancel it from Withdrawals until it's sent.", "payment", str(txn.id), "wallet")
+    who = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email
+    for admin in db.query(User).filter(User.is_admin.is_(True), User.is_active.is_(True)).all():
+        if admin.id != user.id and admin_can(admin, "finance"):
+            create_notification(db, admin.id, f"Withdrawal to review: {amt}",
+                                f"{who} ({user.email}) asked to withdraw {amt} — {txn.description or ''}. "
+                                "Approve or reject it in Admin → Withdrawals.", "payment", str(txn.id), "admin_withdrawal")
 
 
 def _provider_for(dest: PayoutDestination) -> str:
@@ -545,7 +608,9 @@ def settle_payout(db: Session, withdrawal_id: str, *, success: bool, reason: str
                                              WalletTransaction.type == "withdrawal").with_for_update().first()
     if not txn:
         return "unknown_withdrawal"
-    if txn.status in ("completed", "failed"):
+    if txn.status in ("completed", "failed", "cancelled"):
+        if success and txn.status == "cancelled":
+            logger.error("Provider reports payout %s sent, but the user cancelled it: check with the provider", withdrawal_id)
         return f"already_{txn.status}"
     if success:
         from app.services import fees

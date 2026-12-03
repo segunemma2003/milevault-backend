@@ -245,8 +245,13 @@ def get_wallet_transactions(
     if currency:
         query = query.filter(WalletTransaction.currency == currency.upper())
     txns = query.order_by(WalletTransaction.created_at.desc()).offset(offset).limit(limit).all()
+    from app.services.payment_flows import withdrawal_cancel_until
+    def _cancel(t):
+        ok, until = withdrawal_cancel_until(t) if t.type == "withdrawal" else (False, None)
+        return {"can_cancel": ok, "cancel_until": until.isoformat() if (ok and until) else None}
     return [
         {
+            **_cancel(t),
             "id": str(t.id),
             "type": t.type,
             "amount": t.amount,
@@ -260,6 +265,17 @@ def get_wallet_transactions(
         }
         for t in txns
     ]
+
+
+@router.post("/withdrawals/{withdrawal_id}/cancel")
+def cancel_my_withdrawal(withdrawal_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Take back a withdrawal that hasn't been sent yet; the money returns to your available balance."""
+    from app.services.payment_flows import FlowError, cancel_withdrawal
+    try:
+        txn = cancel_withdrawal(db, current_user, withdrawal_id)
+    except FlowError as e:
+        raise HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message})
+    return {"message": "Withdrawal cancelled. The money is back in your wallet.", "id": str(txn.id), "status": txn.status}
 
 
 # ─── Exchange rates ───────────────────────────────────────────────────────────
@@ -718,12 +734,8 @@ def withdraw(
     txn.amount = float(ledger.quantize(payload.amount, currency_upper, db))
     db.commit()
 
-    create_notification(
-        db, current_user.id,
-        "Withdrawal Requested",
-        f"Withdrawal of {currency_upper} {payload.amount:.2f} is being processed. You'll usually receive it within 1 hour.",
-        "payment",
-    )
+    from app.services.payment_flows import alert_new_withdrawal
+    alert_new_withdrawal(db, current_user, txn)
     db.commit()
 
     return {

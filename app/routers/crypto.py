@@ -23,6 +23,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Body
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from app.services.ordering import attention_first
 from typing import Optional
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_admin, require_admin
@@ -277,7 +278,8 @@ def admin_list_pending_deposits(
         q = q.filter(CryptoPendingDeposit.status == status)
     else:
         q = q.filter(CryptoPendingDeposit.status.in_(["detected", "confirmed"]))
-    rows = q.order_by(CryptoPendingDeposit.detected_at.desc()).all()
+    rows = q.order_by(attention_first(CryptoPendingDeposit.status, "confirmed", "detected"),
+                      CryptoPendingDeposit.detected_at.desc()).all()
 
     _users = {u.id: u for u in db.query(User).filter(User.id.in_({r.user_id for r in rows if r.user_id})).all()} if rows else {}
     results = []
@@ -414,7 +416,8 @@ def admin_list_crypto_withdrawals(
         q = q.filter(WalletTransaction.status == status)
     else:
         q = q.filter(WalletTransaction.status == "pending")
-    rows = q.order_by(WalletTransaction.created_at.desc()).all()
+    rows = q.order_by(attention_first(WalletTransaction.status, "pending"), WalletTransaction.created_at.desc()).all()
+    from app.services.payment_flows import withdrawal_cancel_until
 
     _users = {u.id: u for u in db.query(User).filter(User.id.in_({r.user_id for r in rows})).all()} if rows else {}
     results = []
@@ -436,6 +439,8 @@ def admin_list_crypto_withdrawals(
             "crypto_address": crypto_addr.address if crypto_addr else r.description,
             "description": r.description,
             "created_at": r.created_at.isoformat() if r.created_at else None,
+            "user_can_cancel_until": (lambda ok_until: ok_until[1].isoformat() if ok_until[0] and ok_until[1] else None)(
+                withdrawal_cancel_until(r)),
         })
     return results
 

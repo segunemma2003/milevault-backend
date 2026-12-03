@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
+from app.services.ordering import attention_first
 
 from app.config import settings
 from app.database import get_db
@@ -145,7 +146,9 @@ def list_tickets(status: str = "open", db: Session = Depends(get_db), _: User = 
     q = db.query(SupportTicket)
     if status != "all":
         q = q.filter(SupportTicket.status == status)
-    return [_ticket_out(t) for t in q.order_by(SupportTicket.created_at.desc()).limit(500).all()]
+    q = q.order_by(attention_first(SupportTicket.status, "open", "answered"), SupportTicket.updated_at.desc(),
+                   SupportTicket.created_at.desc())
+    return [_ticket_out(t) for t in q.limit(500).all()]
 
 
 @router.get("/admin/support/{ticket_id}")

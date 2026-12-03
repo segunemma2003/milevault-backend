@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from app.services.ordering import attention_first
 from app.database import get_db
 from app.schemas.dispute import DisputeCreate, DisputeUpdate, DisputeDocumentCreate
 from app.models.dispute import Dispute, DisputeDocument
@@ -131,7 +132,8 @@ def list_disputes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    disputes = db.query(Dispute).filter(Dispute.raised_by == current_user.id).order_by(Dispute.created_at.desc()).all()
+    disputes = (db.query(Dispute).filter(Dispute.raised_by == current_user.id)
+                .order_by(attention_first(Dispute.status, "open", "in_review", "under_review"), Dispute.created_at.desc()).all())
     return [dispute_to_dict(d) for d in disputes]
 
 
