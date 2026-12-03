@@ -87,7 +87,8 @@ def _send_email_direct(to_email: str, subject: str, body_html: str) -> None:
         return
     try:
         import httpx
-        from app.services.email_template import render_email, sender as email_sender
+        from app.services.email_template import recipient, render_email, sender as email_sender
+        to_email = recipient(to_email)
         resp = httpx.post(
             "https://api.resend.com/emails",
             json={

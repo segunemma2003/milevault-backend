@@ -35,7 +35,7 @@ router = APIRouter(prefix="/transactions", tags=["transactions"])
 def _send_transaction_invite_email(to_email: str, inviter_name: str, tx_title: str, tx_id: str,
                                    inviter_trust: str = "") -> None:
     """Email an unregistered counterparty inviting them to register and accept the transaction."""
-    from app.services.email_template import button, render_email, sender as email_sender
+    from app.services.email_template import button, recipient, render_email, sender as email_sender
     register_url = f"{settings.FRONTEND_URL}/register"
     body_html = (
         f"<h2>You've been invited to a deal on Bondrova</h2>"
@@ -57,7 +57,7 @@ def _send_transaction_invite_email(to_email: str, inviter_name: str, tx_title: s
         import httpx
         resp = httpx.post(
             "https://api.resend.com/emails",
-            json={"from": email_sender(), "to": [to_email], "subject": f"You've been invited to '{tx_title}' on Bondrova", "html": render_email(body_html)},
+            json={"from": email_sender(), "to": [recipient(to_email)], "subject": f"You've been invited to '{tx_title}' on Bondrova", "html": render_email(body_html)},
             headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
             timeout=10,
         )

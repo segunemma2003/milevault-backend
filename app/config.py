@@ -101,6 +101,8 @@ class Settings(BaseSettings):
     ADMIN_SECRET: str = "change-this-admin-bootstrap-secret"
     # Where contact-form tickets are emailed (Cloudflare Email Routing can forward it to Gmail).
     SUPPORT_INBOX_EMAIL: str = "support@bondrova.com"
+    # Mail addressed to any of these (comma-separated) is delivered to SUPPORT_INBOX_EMAIL instead.
+    FORWARD_TO_SUPPORT_EMAILS: str = "admin@milevault.com"
     # Address support replies/compose are sent FROM (domain must be verified in Resend).
     SUPPORT_FROM_EMAIL: str = "support@bondrova.com"
     # Shared secret between the Cloudflare Email Worker and POST /support/inbound.

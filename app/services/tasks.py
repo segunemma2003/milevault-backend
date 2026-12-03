@@ -116,7 +116,8 @@ def send_notification_email(self, to_email: str, subject: str, body_html: str) -
             return {"status": "dev_logged"}
 
         import resend
-        from app.services.email_template import render_email, sender as email_sender
+        from app.services.email_template import recipient, render_email, sender as email_sender
+        to_email = recipient(to_email)
         resend.api_key = settings.RESEND_API_KEY
         resend.Emails.send({
             "from": email_sender(),

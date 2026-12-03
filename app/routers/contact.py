@@ -43,7 +43,8 @@ def _send(to_email: str, subject: str, body_html: str, reply_to: Optional[str] =
           as_support: bool = False) -> None:
     """Direct Resend call (no Celery dependency). Logs the outcome.
     as_support=True sends from "Bondrova Support <support@…>" so customer replies come back to the inbox."""
-    from app.services.email_template import render_email, sender
+    from app.services.email_template import recipient, render_email, sender
+    to_email = recipient(to_email)
     if not settings.RESEND_API_KEY:
         logger.warning("[SUPPORT EMAIL NOT SENT — no RESEND_API_KEY] to=%s subject=%r", to_email, subject)
         return

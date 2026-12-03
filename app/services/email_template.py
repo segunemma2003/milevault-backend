@@ -6,6 +6,14 @@ BRAND_ORANGE = "#FE7D03"
 BRAND_DARK = "#111111"
 
 
+def recipient(to_email: str) -> str:
+    """Where a mail to `to_email` really goes: addresses in FORWARD_TO_SUPPORT_EMAILS go to the support inbox."""
+    forwarded = {e.strip().lower() for e in (settings.FORWARD_TO_SUPPORT_EMAILS or "").split(",") if e.strip()}
+    if (to_email or "").strip().lower() in forwarded and settings.SUPPORT_INBOX_EMAIL:
+        return settings.SUPPORT_INBOX_EMAIL
+    return to_email
+
+
 def sender() -> str:
     return f"{BRAND_NAME} <{settings.DEFAULT_FROM_EMAIL}>"
 
