@@ -528,7 +528,11 @@ def cancel_withdrawal(db: Session, user: User, withdrawal_id: str) -> WalletTran
 
 
 def alert_new_withdrawal(db: Session, user: User, txn: WalletTransaction) -> None:
-    """Tell the customer it's in (in-app + email) and every admin who handles money that one is waiting."""
+    """Tell the customer it's in (in-app + email), show it to money admins in-app, and email the support inbox.
+    Admins aren't emailed at their own addresses: the alert goes to support@ (SUPPORT_INBOX_EMAIL)."""
+    import html
+    from sqlalchemy import event
+    from app.config import settings
     from app.dependencies import admin_can
     amt = f"{txn.currency} {float(txn.amount):,.2f}"
     create_notification(db, user.id, "Withdrawal requested",
@@ -537,9 +541,30 @@ def alert_new_withdrawal(db: Session, user: User, txn: WalletTransaction) -> Non
     who = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email
     for admin in db.query(User).filter(User.is_admin.is_(True), User.is_active.is_(True)).all():
         if admin.id != user.id and admin_can(admin, "finance"):
+            # type "support" = in-app only (never emailed to the admin's own address)
             create_notification(db, admin.id, f"Withdrawal to review: {amt}",
                                 f"{who} ({user.email}) asked to withdraw {amt} — {txn.description or ''}. "
-                                "Approve or reject it in Admin → Withdrawals.", "payment", str(txn.id), "admin_withdrawal")
+                                "Approve or reject it in Admin → Withdrawals.", "support", str(txn.id), "admin_withdrawal")
+
+    link = f"{settings.FRONTEND_URL.rstrip('/')}/admin/withdrawals"
+    _, until = withdrawal_cancel_until(txn)
+    body = (f"<h2>Withdrawal to review: {html.escape(amt)}</h2>"
+            f"<p><strong>Customer:</strong> {html.escape(who)} &lt;{html.escape(user.email)}&gt;</p>"
+            f"<p><strong>Amount:</strong> {html.escape(amt)}"
+            + (f" (fee {txn.currency} {float(txn.fee):,.2f})" if txn.fee else "") + "</p>"
+            f"<p><strong>To:</strong> {html.escape(txn.description or txn.method or '—')}</p>"
+            f"<p><strong>Reference:</strong> {html.escape(str(txn.id))}</p>"
+            + (f"<p style='color:#92400e'><strong>Paid by hand:</strong> the customer can still cancel until "
+               f"{until:%H:%M} UTC. Don't send the money before then.</p>" if until else "")
+            + f"<p><a href='{link}'>Approve or reject it in Admin → Withdrawals</a></p>")
+    subject = f"Withdrawal to review: {amt} — {who}"
+
+    def _send_after_commit(_session):
+        from app.routers.contact import _send
+        from app.services.notification_dispatch import _pool
+        _pool.submit(_send, settings.SUPPORT_INBOX_EMAIL, subject, body)
+    # Only once the withdrawal is really saved (a rollback sends nothing).
+    event.listen(db, "after_commit", _send_after_commit, once=True)
 
 
 def _provider_for(dest: PayoutDestination) -> str:

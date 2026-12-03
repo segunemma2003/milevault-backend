@@ -83,8 +83,13 @@ def test_admin_withdrawals_list_puts_pending_first(db):
     assert [r["status"] for r in rows] == ["pending", "pending", "cancelled"]
 
 
-def test_new_withdrawal_tells_the_customer_and_money_admins_only(db):
+def test_new_withdrawal_tells_the_customer_and_money_admins_only(db, monkeypatch):
     from app.models.notification import Notification
+    import app.routers.contact as C
+    import app.services.notification_dispatch as ND
+    mails = []
+    monkeypatch.setattr(C, "_send", lambda to, subject, body, **kw: mails.append((to, subject)))
+    monkeypatch.setattr(ND, "_pool", type("P", (), {"submit": staticmethod(lambda f, *a, **k: f(*a, **k))})())
     u = user(db)
     finance = user(db, is_admin=True); finance.admin_role = "finance"
     support = user(db, is_admin=True); support.admin_role = "support"
@@ -95,3 +100,4 @@ def test_new_withdrawal_tells_the_customer_and_money_admins_only(db):
     assert titles(u) == ["Withdrawal requested"]
     assert titles(finance) == ["Withdrawal to review: NGN 200.00"]
     assert titles(support) == []                       # support admins can't approve money, so no alert
+    assert mails == [("support@bondrova.com", "Withdrawal to review: NGN 200.00 — A B")]   # one email, to the support inbox
